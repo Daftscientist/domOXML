@@ -188,6 +188,7 @@ class Deck:
         self.meta = meta or Meta()
         self.slides = SlideList()
         self._stored_html: HtmlPresentation | None = None
+        self._html_key: tuple[object, ...] | None = None
         self._stored_faces: list[EmbedFace] = []
         for slide in slides:
             self.add(slide)
@@ -273,12 +274,16 @@ class Deck:
             object.__setattr__(slide, "_ir", slide_ir)
             object.__setattr__(slide, "_html_baseline", fragment.html)
             deck.slides.append(slide)
+        deck._html_key = deck.html_cache_key()
         return deck
 
     @classmethod
     def from_html(cls, source: Path | str | HtmlPresentation) -> Deck:
         """Read a bundle written by :meth:`to_html` or :meth:`HtmlPresentation.save`."""
         bundle = source if isinstance(source, HtmlPresentation) else _read_html_dir(Path(source))
+        from domoxml.core.roundtrip import inline_assets
+
+        bundle = inline_assets(bundle)
         if not bundle.slides:
             return cls()
         first = bundle.slides[0]
@@ -297,11 +302,27 @@ class Deck:
             )
             deck.slides.append(slide)
         deck._stored_html = bundle
+        deck._html_key = deck.html_cache_key()
         return deck
 
+    def html_cache_key(self) -> tuple[object, ...]:
+        """Identity of the slides whose normalised HTML can be reused without rebuilding."""
+        rows: list[tuple[object, ...]] = []
+        for slide in self.slides:
+            transition = slide.transition
+            spec = None
+            if transition is not None:
+                spec = (transition.kind.value, transition.duration, transition.direction)
+            rows.append((slide.id, slide.notes, spec, slide.dirty))
+        return tuple(rows)
+
     def to_html(self) -> HtmlPresentation:
-        """Normalised HTML. Uses the stored IR when every slide is still clean."""
-        if self._stored_html is not None and all(not slide.dirty for slide in self.slides):
+        """Normalised HTML. Uses the stored IR when the deck is still the opened one."""
+        if (
+            self._stored_html is not None
+            and self._html_key == self.html_cache_key()
+            and all(not slide.dirty for slide in self.slides)
+        ):
             return self._stored_html
         return self.render(Html()).html or HtmlPresentation(slides=(), css="")
 
@@ -489,6 +510,7 @@ class Deck:
         warnings: list[ConversionWarning] = []
         diagnostics: list[Diagnostic] = []
         pngs: list[bytes] = []
+        captured_fonts: dict[str, bytes] = {}
         for index, slide in enumerate(selected):
             shot = rendered_slots[index]
             if shot is None and slide.stored_ir() is not None:
@@ -511,6 +533,7 @@ class Deck:
                     )
                 )
             rendered = shot.to_rendered()
+            captured_fonts.update(shot.resources)
             extracted = extract_slide(rendered)
             updated = _apply_fields(slide, extracted.slide, rendered.png)
             irs.append(updated)
@@ -559,6 +582,7 @@ class Deck:
                 ]
                 faces, font_warnings = resolve_faces(
                     irs,
+                    captured_fonts=captured_fonts,
                     extra_faces=extra,
                     allow_system=self.fonts.system,
                 )
@@ -816,7 +840,7 @@ def _inject_text_boxes(html: str, boxes: Mapping[str, TextMerge]) -> str:
         if element_id is None:
             continue
         pattern = re.compile(rf"(\bid=[\"']{re.escape(element_id)}[\"'])")
-        html = pattern.sub(rf"\1 data-domoxml-text-body=\"{value}\"", html, count=1)
+        html = pattern.sub(rf'\1 data-domoxml-text-body="{value}"', html, count=1)
     return html
 
 
@@ -830,10 +854,29 @@ _PRESET_CSS: dict[Effect, tuple[str, str]] = {
 }
 
 
+def _resolved_steps(specs: Sequence[Animate]) -> list[int]:
+    """IR click steps. An omitted step on ``click`` is the next click, not automatic."""
+    steps: list[int] = []
+    click_step = 0
+    for spec in specs:
+        if spec.step is not None:
+            step = spec.step
+        elif spec.trigger.value == "click":
+            click_step += 1
+            step = click_step
+        else:
+            step = click_step
+        if spec.trigger.value == "click":
+            click_step = max(click_step, step)
+        steps.append(step)
+    return steps
+
+
 def _animation_css(slide: Slide) -> str:
     rules: list[str] = []
     seen: set[str] = set()
-    for spec in slide.animations:
+    steps = _resolved_steps(slide.animations)
+    for spec, step in zip(slide.animations, steps, strict=True):
         name: str | None = None
         if spec.effect is not None:
             name, body = _PRESET_CSS[spec.effect]
@@ -844,9 +887,7 @@ def _animation_css(slide: Slide) -> str:
             name = spec.keyframes
         selector = spec.target if spec.target[:1] in "#.[" else f"#{spec.target}"
         duration = spec.duration if spec.duration is not None else 0.5
-        declarations = [f"--dx-trigger:{spec.trigger.value}"]
-        if spec.step is not None:
-            declarations.append(f"--dx-step:{spec.step}")
+        declarations = [f"--dx-trigger:{spec.trigger.value}", f"--dx-step:{step}"]
         if name is not None:
             declarations.append(f"animation:{name} {duration}s both")
         if spec.delay is not None:
@@ -918,19 +959,20 @@ def _overlay_fields(slide: Slide) -> SlideIR:
     return _apply_fields(slide, stored, None)
 
 
-def _merge_animations(ir: SlideIR, slide: Slide) -> tuple[object, ...]:
+def _merge_animations(ir: SlideIR, slide: Slide) -> tuple[Animation, ...]:
     replaced = {_element_id(spec.target) or spec.target for spec in slide.animations if spec.effect}
     kept = [animation for animation in ir.animations if animation.target not in replaced]
     extra: list[Animation] = []
+    steps = _resolved_steps(slide.animations)
     ordered = sorted(
-        slide.animations,
-        key=lambda spec: (
-            spec.step if spec.step is not None else 0,
-            {"click": 0, "with-previous": 1}.get(spec.trigger.value, 2),
+        zip(slide.animations, steps, strict=True),
+        key=lambda item: (
+            item[1],
+            {"click": 0, "with-previous": 1}.get(item[0].trigger.value, 2),
         ),
     )
     previous_duration = 0
-    for spec in ordered:
+    for spec, step in ordered:
         if spec.effect is None:
             continue
         delay_ms = 0 if spec.delay is None else round(spec.delay * 1000)
@@ -941,7 +983,7 @@ def _merge_animations(ir: SlideIR, slide: Slide) -> tuple[object, ...]:
             Animation(
                 target=_element_id(spec.target) or spec.target,
                 effect=effect_ir(spec.effect),  # type: ignore[arg-type]
-                step=0 if spec.step is None else spec.step,
+                step=step,
                 delay_ms=max(0, delay_ms),
                 duration_ms=duration_ms,
             )

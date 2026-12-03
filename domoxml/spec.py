@@ -228,9 +228,12 @@ class FontRegistry:
 def _weight(value: int | str) -> int:
     if isinstance(value, str):
         named = {"normal": 400, "bold": 700}
-        if value not in named and not value.isdigit():
+        if value in named:
+            numeric = named[value]
+        elif value.isdigit():
+            numeric = int(value)
+        else:
             raise ValidationError(f"font weight must be a number or normal/bold, got {value!r}")
-        numeric = named.get(value, int(value))
     else:
         numeric = value
     if not 1 <= numeric <= 1000:

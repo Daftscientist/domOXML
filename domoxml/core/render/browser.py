@@ -1353,6 +1353,24 @@ def parse_native_transform(value: str | None) -> tuple[float, bool, bool]:
     return rotation_deg, flip_h, flip_v
 
 
+# Park every CSS animation at a finite end state before the snapshot. ``finish()`` throws
+# InvalidStateError when ``iterations`` is infinite, so those are seeked to one duration and paused.
+FINISH_ANIMATIONS_JS = """() => {
+  for (const animation of document.getAnimations()) {
+    const timing = animation.effect && animation.effect.getComputedTiming
+      ? animation.effect.getComputedTiming() : null;
+    const end = timing ? timing.endTime : null;
+    if (typeof end === 'number' && Number.isFinite(end)) {
+      try { animation.finish(); } catch (e) {}
+      continue;
+    }
+    const duration = timing && Number.isFinite(timing.duration) ? timing.duration : 0;
+    try { animation.currentTime = duration; } catch (e) {}
+    try { animation.pause(); } catch (e) {}
+  }
+}"""
+
+
 class BrowserSession:
     """A warm headless-Chromium session. Use as an async context manager and call
     :meth:`render` once per slide::
@@ -1517,11 +1535,8 @@ class BrowserSession:
             await page.route("**/*", _capture)
             await page.set_content(html, wait_until="load")
             await page.evaluate("() => document.fonts.ready.then(() => true)")
-            # Animations are recorded as how the slide got to its end state, so the
-            # snapshot and the PNG show shapes where they finish.
-            await page.evaluate(
-                "() => { for (const animation of document.getAnimations()) animation.finish(); }"
-            )
+            # Animations are recorded as how the slide got to its end state.
+            await page.evaluate(FINISH_ANIMATIONS_JS)
             png = await page.screenshot(type="png") if capture_png else None
             raw: list[dict[str, Any]] = await page.evaluate(SNAPSHOT_JS)
             nodes = tuple(RenderedNode.model_validate(node) for node in raw)

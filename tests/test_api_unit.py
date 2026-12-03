@@ -1,5 +1,7 @@
 """The public API: output kinds, the error tree, the snapshot seam, and a warm renderer."""
 
+# pyright: reportPrivateUsage=false
+
 from __future__ import annotations
 
 import json
@@ -11,17 +13,20 @@ import pytest
 from domoxml import (
     RECORDER_JS,
     SNAPSHOT_JS,
+    Animate,
     Chart,
     ChartError,
     Deck,
     Diagnostic,
     DomoxmlError,
+    Effect,
     InvalidPackageError,
     OutputKind,
     Pptx,
     Report,
     Slide,
     SlideSelectionError,
+    TextMerge,
     dump_slide_ir,
     load_slide_ir,
 )
@@ -228,3 +233,118 @@ def test_an_open_renderer_is_reused(monkeypatch: pytest.MonkeyPatch) -> None:
         deck.render(Pptx(), renderer=renderer)
         deck.render(Pptx(), renderer=renderer)
     assert starts == [1]
+
+
+def test_named_font_weights_are_not_parsed_as_integers() -> None:
+    from domoxml.spec import _weight
+
+    assert _weight("bold") == 700
+    assert _weight("normal") == 400
+    assert _weight("450") == 450
+
+
+def test_text_box_override_writes_a_real_html_attribute() -> None:
+    from domoxml.deck import _inject_text_boxes
+
+    html = _inject_text_boxes('<div id="box">Hi</div>', {"#box": TextMerge.ALWAYS})
+    assert 'data-domoxml-text-body="true"' in html
+    assert "\\" not in html
+
+
+def test_a_default_click_animation_waits_for_a_click() -> None:
+    from domoxml.deck import _merge_animations
+
+    slide = Slide(
+        "<p id='title'></p>",
+        animations=(Animate("title", Effect.FADE_IN), Animate("next", Effect.FADE_IN)),
+    )
+    animations = _merge_animations(SlideIR(width=1, height=1, contents=()), slide)
+    assert [animation.step for animation in animations] == [1, 2]
+
+
+def test_infinite_animations_are_not_finished() -> None:
+    from domoxml.core.render.browser import FINISH_ANIMATIONS_JS
+
+    assert "Number.isFinite(end)" in FINISH_ANIMATIONS_JS
+    assert "animation.pause()" in FINISH_ANIMATIONS_JS
+
+
+def test_opening_html_inlines_bundle_assets() -> None:
+    from domoxml.types import HtmlAsset, HtmlPresentation, HtmlSlide
+
+    bundle = HtmlPresentation(
+        slides=(HtmlSlide(html='<img src="../assets/logo.png">', width_px=1280, height_px=720),),
+        css="",
+        assets=(HtmlAsset(path="assets/logo.png", data=b"png-bytes"),),
+    )
+    deck = Deck.from_html(bundle)
+    slide = deck[0]
+    assert isinstance(slide, Slide)
+    assert "../assets/logo.png" not in slide.html
+    assert "base64" in slide.html
+
+
+def test_cached_html_follows_slide_removal_and_note_edits() -> None:
+    slide = SlideIR(
+        width=12_192_000,
+        height=6_858_000,
+        contents=(
+            ShapeNode(
+                box=Box(x=0, y=0, width=100, height=100),
+                fill=SolidFill(color=Rgba(r=10, g=20, b=30)),
+            ),
+        ),
+        notes="Keep",
+    )
+    deck = Deck.open(build_pptx([slide, slide], faces=[]))
+    assert len(deck.to_html().slides) == 2
+    deck.slides.remove(1)
+    assert len(deck.to_html().slides) == 1
+    opened = deck[0]
+    assert isinstance(opened, Slide)
+    opened.notes = "Rewritten"
+    assert "Rewritten" in deck.to_html().slides[0].html
+
+
+def test_captured_web_fonts_are_passed_to_font_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, object] = {}
+
+    def resolve(slides: object, **kwargs: object) -> tuple[list[object], list[object]]:
+        _ = slides
+        seen["captured_fonts"] = kwargs.get("captured_fonts")
+        return [], []
+
+    class _Fake:
+        def __init__(self, **kwargs: object) -> None:
+            _ = kwargs
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc: BaseException | None,
+            tb: TracebackType | None,
+        ) -> None:
+            return None
+
+        async def render(self, html: str, **kwargs: object) -> RenderedSlide:
+            _ = html, kwargs
+            return RenderedSlide(
+                width=1280,
+                height=720,
+                nodes=(),
+                resources={"https://fonts.example/face.ttf": b"font-bytes"},
+            )
+
+    monkeypatch.setattr("domoxml.renderer.BrowserSession", _Fake)
+    monkeypatch.setattr("domoxml.deck.resolve_faces", resolve)
+    deck = Deck(Slide("<p>Hi</p>"))
+    with Renderer() as renderer:
+        deck.render(Pptx(), renderer=renderer)
+    captured = seen["captured_fonts"]
+    assert isinstance(captured, dict)
+    assert b"font-bytes" in captured.values()

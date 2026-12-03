@@ -3099,7 +3099,7 @@ async def test_speaker_notes_round_trip_html_pptx_html() -> None:
     again = Deck.open(data)
     assert again.slides[0].notes == notes
     serialized = again.to_html().slides[0].html
-    assert "data-notes=" in serialized and "Pause here." in serialized
+    assert "data-domoxml-notes=" in serialized and "Pause here." in serialized
     assert Deck.from_html(again.to_html()).slides[0].notes == notes
 
 

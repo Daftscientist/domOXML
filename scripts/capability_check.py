@@ -26,7 +26,7 @@ from domoxml.core.fidelity import (
 )
 from domoxml.core.roundtrip import render_html_roundtrip
 from domoxml.deck import Render, _notes_and_transition  # pyright: ignore[reportPrivateUsage]
-from domoxml.spec import Png, Pptx
+from domoxml.spec import Png, Pptx, Transition, TransitionKind
 from domoxml.types import HtmlPresentation
 
 _TRANSIENT_RENDER_ERRORS = (
@@ -42,6 +42,9 @@ def _is_transient_render_error(error: Exception) -> bool:
 
 def _render_forward(fixture: CapabilityFixture) -> Render:
     notes, transition = _notes_and_transition(fixture.html)
+    if fixture.transition:
+        duration = fixture.transition_duration_ms / 1000 if fixture.transition_duration_ms else None
+        transition = Transition(TransitionKind(fixture.transition), duration)
     deck = Deck()
     deck.add(Slide(html=fixture.html, notes=notes, transition=transition))
     return deck.render(Png(), Pptx())

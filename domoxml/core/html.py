@@ -2149,19 +2149,19 @@ def _media_html(
 
 
 def _slide_notes_attr(notes: str | None) -> str:
-    """The ``data-notes`` attribute carrying a slide's speaker notes, or an empty string."""
-    return f' data-notes="{escape(notes, quote=True)}"' if notes else ""
+    """Output provenance for speaker notes. Not an authoring attribute."""
+    return f' data-domoxml-notes="{escape(notes, quote=True)}"' if notes else ""
 
 
 def _slide_transition_attrs(transition: SlideTransition | None) -> str:
-    """Return HTML data attribute string for the slide root element's transition."""
+    """Output provenance for the slide transition. Not an authoring attribute."""
     if transition is None or transition.type == "none":
         return ""
-    attrs = f' data-transition="{transition.type}"'
+    attrs = f' data-domoxml-transition="{transition.type}"'
     if transition.duration_ms is not None:
-        attrs += f' data-transition-duration="{transition.duration_ms}"'
+        attrs += f' data-domoxml-transition-duration="{transition.duration_ms}"'
     if transition.direction is not None:
-        attrs += f' data-transition-direction="{transition.direction}"'
+        attrs += f' data-domoxml-transition-direction="{transition.direction}"'
     return attrs
 
 

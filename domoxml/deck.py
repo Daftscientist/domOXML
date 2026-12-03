@@ -70,6 +70,7 @@ from domoxml.types import (
     CoverageItem,
     CoverageReport,
     CustomSize,
+    HtmlAsset,
     HtmlPresentation,
     SlideSize,
 )
@@ -78,6 +79,9 @@ from domoxml.types import Theme as LegacyTheme
 type SlideKey = int | str
 type SlideSelector = Sequence[SlideKey] | slice | None
 type LevelSpec = Level | str | bool
+
+_MAX_ASSET_BYTES = 32 * 1024 * 1024
+_MAX_ASSET_TOTAL = 256 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,9 +283,29 @@ class Deck:
         return deck
 
     @classmethod
-    def from_html(cls, source: Path | str | HtmlPresentation) -> Deck:
-        """Read a bundle written by :meth:`to_html` or :meth:`HtmlPresentation.save`."""
-        bundle = source if isinstance(source, HtmlPresentation) else _read_html_dir(Path(source))
+    def from_html(
+        cls,
+        source: Path | str | HtmlPresentation,
+        *,
+        max_asset_bytes: int = _MAX_ASSET_BYTES,
+        max_asset_total: int = _MAX_ASSET_TOTAL,
+    ) -> Deck:
+        """Read a bundle written by :meth:`to_html` or :meth:`HtmlPresentation.save`.
+
+        A directory bundle rejects a symlink that resolves outside the bundle. Each
+        asset must be at most ``max_asset_bytes`` (default 32 MiB) and the assets
+        together at most ``max_asset_total`` (default 256 MiB).
+        """
+        bundle = (
+            source
+            if isinstance(source, HtmlPresentation)
+            else _read_html_dir(
+                Path(source),
+                max_asset_bytes=max_asset_bytes,
+                max_asset_total=max_asset_total,
+            )
+        )
+        _limit_assets(bundle.assets, max_file=max_asset_bytes, max_total=max_asset_total)
         from domoxml.core.roundtrip import inline_assets
 
         bundle = inline_assets(bundle)
@@ -485,17 +509,18 @@ class Deck:
             from domoxml.snapshot import PageSpec
 
             slide = selected[index]
-            try:
-                page = PageSpec(
-                    html=_compose(self, slide),
-                    width=pixels(slide.size or self.size)[0],
-                    height=pixels(slide.size or self.size)[1],
-                    capture_png=need_pixels,
-                    scale=scale,
-                )
-                snapshot = await renderer.backend.capture(page)  # type: ignore[attr-defined]
-            except Exception as exc:
-                raise CaptureError(str(exc), slide=slide.id) from exc
+            async with renderer.limit():
+                try:
+                    page = PageSpec(
+                        html=_compose(self, slide),
+                        width=pixels(slide.size or self.size)[0],
+                        height=pixels(slide.size or self.size)[1],
+                        capture_png=need_pixels,
+                        scale=scale,
+                    )
+                    snapshot = await renderer.backend.capture(page)
+                except Exception as exc:
+                    raise CaptureError(str(exc), slide=slide.id) from exc
             return index, snapshot
 
         if jobs:
@@ -513,6 +538,7 @@ class Deck:
         pngs: list[bytes] = []
         captured_fonts: dict[str, bytes] = {}
         for index, slide in enumerate(selected):
+            diagnostics.extend(_legacy_attribute_diagnostics(slide))
             shot = rendered_slots[index]
             if shot is None and slide.stored_ir() is not None:
                 irs.append(_overlay_fields(slide))
@@ -960,7 +986,10 @@ def _element_present(html: str, target: str) -> bool:
     element_id = _element_id(target)
     if element_id is None:
         return target in html
-    return bool(re.search(rf"\bid=[\"']{re.escape(element_id)}[\"']", html))
+    if re.search(rf"\bid=[\"']{re.escape(element_id)}[\"']", html):
+        return True
+    # HTML allows an unquoted id when the value is one token.
+    return bool(re.search(rf"\bid={re.escape(element_id)}(?=[\s>/])", html))
 
 
 def _inline_assets(html: str, css: str, assets: AssetSource) -> tuple[str, str]:
@@ -1208,24 +1237,24 @@ def _bytes(source: Path | str | bytes | IO[bytes]) -> bytes:
 
 
 def _notes_and_transition(html: str) -> tuple[str | None, Transition | None]:
-    """Read notes and transition from the HTML bundle the serializer writes.
+    """Read notes and transition from the output-provenance attributes the serializer writes.
 
-    This is the bundle encoding, not a browser authoring path. The snapshot ignores
-    these attributes.
+    The names are ``data-domoxml-notes`` and ``data-domoxml-transition*``. The old
+    un-namespaced attributes are not applied.
     """
-    notes_match = re.search(r"\bdata-notes=\"([^\"]*)\"", html)
+    notes_match = re.search(r"\bdata-domoxml-notes=\"([^\"]*)\"", html)
     notes = None
     if notes_match is not None:
         notes = notes_match.group(1).replace("&#10;", "\n").replace("&quot;", '"')
-    kind_match = re.search(r"\bdata-transition=\"([^\"]+)\"", html)
+    kind_match = re.search(r"\bdata-domoxml-transition=\"([^\"]+)\"", html)
     if kind_match is None:
         return notes, None
     try:
         kind = TransitionKind(kind_match.group(1))
     except ValueError:
         return notes, Transition.fade()
-    duration_match = re.search(r"\bdata-transition-duration=\"(\d+)\"", html)
-    direction_match = re.search(r"\bdata-transition-direction=\"([^\"]+)\"", html)
+    duration_match = re.search(r"\bdata-domoxml-transition-duration=\"(\d+)\"", html)
+    direction_match = re.search(r"\bdata-domoxml-transition-direction=\"([^\"]+)\"", html)
     duration = int(duration_match.group(1)) / 1000 if duration_match else None
     direction = IR_TO_DIRECTION.get(direction_match.group(1), None) if direction_match else None
     if kind is TransitionKind.NONE:
@@ -1233,8 +1262,117 @@ def _notes_and_transition(html: str) -> tuple[str | None, Transition | None]:
     return notes, Transition(kind, duration, direction)  # type: ignore[arg-type]
 
 
-def _read_html_dir(directory: Path) -> HtmlPresentation:
-    from domoxml.types import HtmlAsset, HtmlSlide
+_LEGACY_ATTRIBUTES: tuple[tuple[str, str, str], ...] = (
+    (
+        r"(?<![\w-])data-chart\s*=",
+        "data-chart",
+        "pass Chart(...) on the slide; data-chart is ignored",
+    ),
+    (
+        r"(?<![\w-])data-animate(?:-[\w-]*)?\s*=",
+        "data-animate",
+        "use CSS @keyframes with --dx-step, or Animate(...); data-animate is ignored",
+    ),
+    (
+        r"(?<![\w-])data-notes\s*=",
+        "data-notes",
+        "pass Slide(notes=...); data-notes is ignored",
+    ),
+    (
+        r"(?<![\w-])data-transition(?:-[\w-]*)?\s*=",
+        "data-transition",
+        "pass Slide(transition=...); data-transition is ignored",
+    ),
+)
+
+
+def _legacy_attribute_diagnostics(slide: Slide) -> list[Diagnostic]:
+    """Warn when source HTML still uses the old un-namespaced authoring attributes."""
+    found: list[Diagnostic] = []
+    for pattern, name, replacement in _LEGACY_ATTRIBUTES:
+        if re.search(pattern, slide.html) is None:
+            continue
+        found.append(
+            Diagnostic(
+                "legacy-attribute",
+                Level.WARNING,
+                f"{name} is not applied; {replacement}",
+                slide=slide.id,
+                element=name,
+                output=OutputKind.DROPPED,
+            )
+        )
+    return found
+
+
+def _limit_assets(assets: Sequence[HtmlAsset], *, max_file: int, max_total: int) -> None:
+    total = 0
+    for asset in assets:
+        data = getattr(asset, "data", b"")
+        size = len(data) if isinstance(data, bytes | bytearray) else 0
+        label = str(getattr(asset, "path", "asset"))
+        if size > max_file:
+            raise InvalidPackageError(f"asset {label} is {size} bytes; the limit is {max_file}")
+        total += size
+        if total > max_total:
+            raise InvalidPackageError(f"bundle assets are {total} bytes; the limit is {max_total}")
+
+
+def _read_bundle_assets(directory: Path, *, max_file: int, max_total: int) -> list[HtmlAsset]:
+    root = directory.resolve()
+    asset_root = directory / "assets"
+    if not asset_root.is_dir():
+        return []
+    assets: list[HtmlAsset] = []
+    total = 0
+    seen: set[Path] = set()
+
+    def add(display: Path, source: Path) -> None:
+        nonlocal total
+        size = source.stat().st_size
+        label = str(display.relative_to(directory))
+        if size > max_file:
+            raise InvalidPackageError(f"asset {label} is {size} bytes; the limit is {max_file}")
+        total += size
+        if total > max_total:
+            raise InvalidPackageError(f"bundle assets are {total} bytes; the limit is {max_total}")
+        assets.append(HtmlAsset(path=label, data=source.read_bytes()))
+
+    def walk(directory: Path) -> None:
+        try:
+            resolved = directory.resolve(strict=True)
+        except OSError as exc:
+            raise InvalidPackageError(f"asset path cannot be resolved: {directory}") from exc
+        if resolved in seen:
+            return
+        if not resolved.is_relative_to(root):
+            raise InvalidPackageError(f"asset symlink escapes the bundle: {directory}")
+        seen.add(resolved)
+        for child in sorted(directory.iterdir()):
+            if child.is_symlink() or child.is_dir():
+                try:
+                    target = child.resolve(strict=True)
+                except OSError as exc:
+                    raise InvalidPackageError(f"asset symlink cannot be resolved: {child}") from exc
+                if not target.is_relative_to(root):
+                    raise InvalidPackageError(f"asset symlink escapes the bundle: {child}")
+                if target.is_dir():
+                    walk(child)
+                    continue
+                if target.is_file():
+                    add(child, target)
+                continue
+            if child.is_file():
+                add(child, child)
+
+    walk(asset_root)
+    return assets
+
+
+def _read_html_dir(
+    directory: Path, *, max_asset_bytes: int, max_asset_total: int
+) -> HtmlPresentation:
+    from domoxml.types import HtmlSlide
 
     slides_dir = directory / "slides"
     if not slides_dir.is_dir():
@@ -1253,14 +1391,7 @@ def _read_html_dir(directory: Path) -> HtmlPresentation:
         if size_match:
             width, height = int(size_match.group(1)), int(size_match.group(2))
         fragments.append(HtmlSlide(html=html, width_px=width, height_px=height))
-    assets: list[HtmlAsset] = []
-    asset_root = directory / "assets"
-    if asset_root.is_dir():
-        for path in sorted(asset_root.rglob("*")):
-            if path.is_file():
-                assets.append(
-                    HtmlAsset(path=str(path.relative_to(directory)), data=path.read_bytes())
-                )
+    assets = _read_bundle_assets(directory, max_file=max_asset_bytes, max_total=max_asset_total)
     return HtmlPresentation(slides=tuple(fragments), css="\n".join(css_parts), assets=tuple(assets))
 
 

@@ -13,7 +13,7 @@ import atexit
 import threading
 from collections.abc import AsyncIterator, Iterator
 from types import TracebackType
-from typing import Self
+from typing import Protocol, Self
 
 from domoxml.core.render.browser import BrowserSession
 from domoxml.errors import BackendUnavailableError, RendererClosedError
@@ -65,6 +65,12 @@ class Chromium:
         )
         try:
             await self._session.__aenter__()
+        except (ImportError, ModuleNotFoundError) as exc:
+            self._session = None
+            raise BackendUnavailableError(
+                "Playwright is not installed",
+                hint="Run: playwright install chromium",
+            ) from exc
         except BaseException as exc:
             self._session = None
             text = str(exc)
@@ -176,7 +182,20 @@ class Margen:
         )
 
 
-type Backend = Chromium | Margen
+class Backend(Protocol):
+    """A snapshot engine. ``capture`` is the only call that reads a page."""
+
+    @property
+    def capabilities(self) -> Capabilities: ...
+
+    @property
+    def dpr(self) -> float: ...
+
+    async def start(self) -> None: ...
+
+    async def stop(self) -> None: ...
+
+    async def capture(self, page: PageSpec) -> Snapshot: ...
 
 
 class _Session:
@@ -209,8 +228,13 @@ class AsyncRenderer:
             raise ValidationError("renderer concurrency must be at least 1")
         self.backend: Backend = backend if backend is not None else Chromium()
         self.concurrency = concurrency
+        self._gate = asyncio.Semaphore(concurrency)
         self._session = _Session(self.backend)
         self._open = False
+
+    def limit(self) -> asyncio.Semaphore:
+        """How many captures may run at once. ``concurrency`` is the permit count."""
+        return self._gate
 
     async def __aenter__(self) -> Self:
         await self._session.start()
@@ -355,16 +379,19 @@ class Renderer:
 
 _shared: Renderer | None = None
 _shared_lock = threading.Lock()
+_shared_registered = False
 
 
 def shared_renderer() -> Renderer:
     """The process-wide renderer used by one-off :meth:`Deck.save` calls."""
-    global _shared
+    global _shared, _shared_registered
     with _shared_lock:
+        if not _shared_registered:
+            atexit.register(_close_shared)
+            _shared_registered = True
         if _shared is None or not _shared.is_open:
             _shared = Renderer()
             _shared.__enter__()
-            atexit.register(_close_shared)
         return _shared
 
 

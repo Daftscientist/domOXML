@@ -279,8 +279,8 @@ def test_html_emits_transition_data_attrs() -> None:
     )
     result = serialize_canvas([slide])
     html = result.slides[0].html
-    assert 'data-transition="fade"' in html
-    assert 'data-transition-duration="500"' in html
+    assert 'data-domoxml-transition="fade"' in html
+    assert 'data-domoxml-transition-duration="500"' in html
 
 
 def test_html_emits_background_gradient_css() -> None:
@@ -321,7 +321,7 @@ def test_html_no_transition_no_data_attr() -> None:
     slide = SlideIR(width=12_192_000, height=6_858_000, shapes=())
     result = serialize_canvas([slide])
     html = result.slides[0].html
-    assert "data-transition" not in html
+    assert "data-domoxml-transition" not in html
 
 
 # ---------------------------------------------------------------------------

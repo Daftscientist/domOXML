@@ -11,7 +11,6 @@ from domoxml.errors import (
     CaptureError,
     ChartError,
     ConversionError,
-    DomoxmlDeprecationWarning,
     DomoxmlError,
     EmitError,
     InvalidPackageError,
@@ -54,7 +53,7 @@ from domoxml.spec import (
     Trigger,
 )
 
-__version__ = "0.1.0a0"
+__version__ = "0.2.0a0"
 
 __all__ = [
     "CSS_PX_PER_INCH",
@@ -75,7 +74,6 @@ __all__ = [
     "ConversionError",
     "Deck",
     "Diagnostic",
-    "DomoxmlDeprecationWarning",
     "DomoxmlError",
     "Effect",
     "EmitError",

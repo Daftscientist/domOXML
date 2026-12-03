@@ -17,14 +17,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # --------------------------------------------------------------------------- enums
 
 
-class OutputFormat(StrEnum):
-    """A render target. v0 emits PPTX, PNG, and normalized HTML."""
-
-    PPTX = "pptx"
-    PNG = "png"
-    HTML = "html"
-
-
 class SlideSize(StrEnum):
     """A standard PowerPoint slide preset."""
 

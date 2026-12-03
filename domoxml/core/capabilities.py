@@ -211,6 +211,8 @@ class CapabilityFixture(BaseModel):
     id: str
     direction: CapabilityDirection
     html: str = ""
+    transition: str | None = None
+    transition_duration_ms: int | None = None
     pptx: bytes | None = Field(default=None, exclude=True)
     reverse_render_pngs: tuple[bytes, ...] = Field(default=(), exclude=True)
     expected: CapabilityExpected = Field(default_factory=CapabilityExpected)

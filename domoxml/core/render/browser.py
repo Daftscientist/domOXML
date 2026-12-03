@@ -1046,7 +1046,7 @@ type RasterPlanner = Callable[["RenderedSlide"], Collection[int]]
 class RenderedRaster(BaseModel):
     """One isolated raster fallback region, including effect overflow."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, ser_json_bytes="base64", val_json_bytes="base64")
 
     png: bytes
     x: float
@@ -1064,7 +1064,7 @@ class RenderedBackdrop(BaseModel):
     blur itself; it is ``None`` when the element's transform cannot be undone as a plain rotation.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, ser_json_bytes="base64", val_json_bytes="base64")
 
     blurred: RenderedRaster
     sharp: bytes | None = None

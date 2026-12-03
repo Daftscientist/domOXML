@@ -102,6 +102,7 @@ DIAGNOSTIC_CODES: tuple[str, ...] = (
     "rasterized",
     "conversion",
     "backend-capability",
+    "legacy-attribute",
 )
 
 

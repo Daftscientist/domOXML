@@ -358,3 +358,196 @@ def test_captured_web_fonts_are_passed_to_font_resolution(
     captured = seen["captured_fonts"]
     assert isinstance(captured, dict)
     assert b"font-bytes" in captured.values()
+
+
+def test_snapshot_round_trips_a_raster_and_a_backdrop_and_rejects_a_bad_schema() -> None:
+    from domoxml.core.render.browser import RenderedBackdrop, RenderedRaster
+    from domoxml.errors import ValidationError
+
+    raster = RenderedRaster(png=b"\x89PNG-raster", x=1, y=2, width=3, height=4)
+    backdrop = RenderedBackdrop(blurred=raster, sharp=b"\x89PNG-sharp")
+    shot = Snapshot(
+        width=10,
+        height=8,
+        rasters={1: raster},
+        backdrops={2: backdrop},
+    )
+    wire = shot.model_dump(mode="json")
+    restored = Snapshot.model_validate(wire)
+    assert restored.rasters[1].png == b"\x89PNG-raster"
+    assert restored.backdrops[2].blurred.png == b"\x89PNG-raster"
+    assert restored.backdrops[2].sharp == b"\x89PNG-sharp"
+    wire["schema_version"] = 99
+    rejected = Snapshot.model_validate(wire)
+    with pytest.raises(ValidationError, match="schema"):
+        rejected.to_rendered()
+
+
+def test_missing_playwright_is_a_backend_unavailable_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    import sys
+
+    from domoxml.errors import BackendUnavailableError
+    from domoxml.renderer import Chromium
+
+    monkeypatch.setitem(sys.modules, "playwright", None)
+    monkeypatch.setitem(sys.modules, "playwright.async_api", None)
+
+    async def start() -> None:
+        await Chromium().start()
+
+    with pytest.raises(BackendUnavailableError, match="Playwright is not installed") as raised:
+        asyncio.run(start())
+    assert raised.value.hint == "Run: playwright install chromium"
+
+
+def test_legacy_authoring_attributes_warn_and_are_not_applied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Fake:
+        def __init__(self, **kwargs: object) -> None:
+            _ = kwargs
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc: BaseException | None,
+            tb: TracebackType | None,
+        ) -> None:
+            return None
+
+        async def render(self, html: str, **kwargs: object) -> RenderedSlide:
+            _ = html, kwargs
+            return RenderedSlide(width=1280, height=720, nodes=())
+
+    monkeypatch.setattr("domoxml.renderer.BrowserSession", _Fake)
+    deck = Deck(
+        Slide(
+            "<div id=chart data-notes='secret' data-chart='{}' data-animate='fade'></div>",
+        )
+    )
+    with Renderer() as renderer:
+        result = deck.render(Pptx(), renderer=renderer)
+    notes = [item for item in result.diagnostics if item.code == "legacy-attribute"]
+    assert {item.element for item in notes} == {"data-notes", "data-chart", "data-animate"}
+    assert any("Slide(notes=" in item.message for item in notes)
+    assert any("Chart(" in item.message for item in notes)
+    assert any("Animate(" in item.message for item in notes)
+    assert result.irs[0].notes is None
+
+    quiet = Deck(Slide("<div data-domoxml-notes='kept' data-domoxml-transition='fade'></div>"))
+    with Renderer() as renderer:
+        again = quiet.render(Pptx(), renderer=renderer)
+    assert not any(item.code == "legacy-attribute" for item in again.diagnostics)
+
+
+def test_unquoted_element_ids_count_as_present() -> None:
+    from domoxml.deck import _element_present
+
+    assert _element_present("<div id=revenue>", "#revenue")
+    assert _element_present('<div id="revenue">', "revenue")
+    assert not _element_present("<div id=other>", "#revenue")
+
+
+def test_renderer_concurrency_limits_overlapping_captures() -> None:
+    import asyncio
+
+    from domoxml.renderer import AsyncRenderer
+    from domoxml.snapshot import Capabilities
+
+    current = 0
+    peak = 0
+
+    class _Slow:
+        dpr = 1.0
+
+        def __init__(self) -> None:
+            self._session = object()
+
+        @property
+        def capabilities(self) -> Capabilities:
+            return Capabilities(
+                js=True,
+                canvas_recording=True,
+                isolated_raster=True,
+                backdrop_blur=True,
+                full_slide_png=True,
+            )
+
+        async def start(self) -> None:
+            return None
+
+        async def stop(self) -> None:
+            return None
+
+        async def capture(self, page: object) -> Snapshot:
+            nonlocal current, peak
+            _ = page
+            current += 1
+            peak = max(peak, current)
+            await asyncio.sleep(0.05)
+            current -= 1
+            return Snapshot(width=8, height=4)
+
+    async def run() -> int:
+        renderer = AsyncRenderer(_Slow(), concurrency=1)
+        async with renderer:
+            deck = Deck(Slide("<p>a</p>"), Slide("<p>b</p>"), Slide("<p>c</p>"))
+            await deck.arender_with(renderer, Pptx())
+        return peak
+
+    assert asyncio.run(run()) == 1
+
+
+def test_shared_renderer_registers_atexit_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    import domoxml.renderer as renderer_module
+
+    registered: list[object] = []
+    monkeypatch.setattr(renderer_module.atexit, "register", registered.append)
+
+    class _Quiet:
+        def __init__(self) -> None:
+            self.is_open = False
+
+        def __enter__(self) -> _Quiet:
+            self.is_open = True
+            return self
+
+        def close(self) -> None:
+            self.is_open = False
+
+    monkeypatch.setattr(renderer_module, "Renderer", _Quiet)
+    renderer_module._shared = None
+    renderer_module._shared_registered = False
+    renderer_module.shared_renderer()
+    renderer_module.reset_shared_renderer()
+    renderer_module.shared_renderer()
+    renderer_module.reset_shared_renderer()
+    assert len(registered) == 1
+
+
+def test_from_html_rejects_an_escaping_symlink_and_an_oversized_asset(tmp_path: object) -> None:
+    from pathlib import Path
+
+    root = Path(str(tmp_path))
+    bundle = root / "deck"
+    (bundle / "slides").mkdir(parents=True)
+    (bundle / "slides" / "slide-01.html").write_text(
+        "<div class='domoxml-slide' style='width:1280px;height:720px'></div>",
+        encoding="utf-8",
+    )
+    assets = bundle / "assets"
+    assets.mkdir()
+    outside = root / "secret.bin"
+    outside.write_bytes(b"secret")
+    (assets / "secret.bin").symlink_to(outside)
+    with pytest.raises(InvalidPackageError, match="escapes"):
+        Deck.from_html(bundle)
+
+    (assets / "secret.bin").unlink()
+    (assets / "big.bin").write_bytes(b"x" * 64)
+    with pytest.raises(InvalidPackageError, match="limit"):
+        Deck.from_html(bundle, max_asset_bytes=32)

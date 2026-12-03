@@ -1,0 +1,230 @@
+"""The public API: output kinds, the error tree, the snapshot seam, and a warm renderer."""
+
+from __future__ import annotations
+
+import json
+from types import TracebackType
+from typing import Self
+
+import pytest
+
+from domoxml import (
+    RECORDER_JS,
+    SNAPSHOT_JS,
+    Chart,
+    ChartError,
+    Deck,
+    Diagnostic,
+    DomoxmlError,
+    InvalidPackageError,
+    OutputKind,
+    Pptx,
+    Report,
+    Slide,
+    SlideSelectionError,
+    dump_slide_ir,
+    load_slide_ir,
+)
+from domoxml.core.ir.model import Box, Rgba, ShapeNode, SlideIR, SolidFill
+from domoxml.core.render.browser import RenderedSlide
+from domoxml.diagnostics import classify_output
+from domoxml.renderer import Renderer
+from domoxml.slides.pptx import build_pptx
+from domoxml.snapshot import SNAPSHOT_SCHEMA_VERSION, Capabilities, Snapshot, downgrade_plan
+from domoxml.types import CoverageItem, Editability, Representation, SourceRetention
+
+
+def _native(element: str, *, kind: str = "") -> CoverageItem:
+    return CoverageItem(
+        element=element,
+        representation=Representation.NATIVE,
+        editability=Editability.SEMANTIC,
+        output_kind=kind,
+    )
+
+
+def test_output_kinds_separate_native_charts_from_other_native_items() -> None:
+    rows = (
+        _native("<h1> “Title”"),
+        _native("<div>"),
+        _native("<table>", kind="native-table"),
+        _native("<div>#revenue", kind="native-chart"),
+        _native("<img>"),
+        CoverageItem(
+            element="<svg>",
+            representation=Representation.DECOMPOSED,
+            editability=Editability.COMPONENTS,
+            output_count=2,
+            reason="SVG drawn as editable shapes",
+            output_kind="svg-vector",
+        ),
+        CoverageItem(
+            element="<canvas>",
+            representation=Representation.RASTERIZED,
+            editability=Editability.NONE,
+            raster_area_emu2=10,
+            reason="no native mapping",
+        ),
+        CoverageItem(
+            element="<iframe>",
+            representation=Representation.FAILED,
+            editability=Editability.NONE,
+            source_retention=SourceRetention.LOST,
+            output_count=0,
+            reason="dropped",
+        ),
+    )
+    kinds = [classify_output(item) for item in rows]
+    assert kinds == [
+        OutputKind.NATIVE_TEXT,
+        OutputKind.NATIVE_SHAPE,
+        OutputKind.NATIVE_TABLE,
+        OutputKind.NATIVE_CHART,
+        OutputKind.NATIVE_PICTURE,
+        OutputKind.SVG_VECTOR,
+        OutputKind.RASTERISED,
+        OutputKind.DROPPED,
+    ]
+    report = Report.from_slides([("pricing", SlideIR(width=1, height=1, contents=()), rows)])
+    charts = report.where(output="native-chart")
+    assert [item.output for item in charts] == [OutputKind.NATIVE_CHART]
+    assert report.count_output(OutputKind.NATIVE_TEXT) == 1
+    assert "native-chart" in str(report)
+    diagnostic = Diagnostic("backend-capability", 20, "skipped", output=OutputKind.RASTERISED)  # type: ignore[arg-type]
+    assert diagnostic.output is OutputKind.RASTERISED
+
+
+def test_error_tree_keeps_the_builtin_bases() -> None:
+    chart = ChartError("too many series", field="series")
+    assert isinstance(chart, DomoxmlError)
+    assert isinstance(chart, ValueError)
+    assert chart.field == "series"
+    missing = SlideSelectionError("missing", slides=["nope"])
+    assert isinstance(missing, IndexError)
+    assert missing.slides == ("nope",)
+    with pytest.raises(ChartError) as raised:
+        Chart.column("revenue", categories=["Q"], series={"A": [1], "B": [1, 2]})
+    assert raised.value.field == "series"
+    with pytest.raises(InvalidPackageError):
+        Deck.open(b"not a pptx")
+
+
+def test_snapshot_and_slide_ir_round_trip_as_json() -> None:
+    slide = SlideIR(
+        width=100,
+        height=50,
+        contents=(
+            ShapeNode(
+                box=Box(x=0, y=0, width=10, height=10),
+                fill=SolidFill(color=Rgba(r=1, g=2, b=3)),
+            ),
+        ),
+    )
+    payload = dump_slide_ir(slide)
+    encoded = json.dumps(payload)
+    assert json.loads(encoded)["schema_version"] == 1
+    assert load_slide_ir(json.loads(encoded)).width == 100
+
+    shot = Snapshot(width=8, height=4, scale=2.0, png=b"\x89PNG")
+    wire = json.dumps(shot.model_dump(mode="json"))
+    restored = Snapshot.model_validate_json(wire)
+    assert restored.schema_version == SNAPSHOT_SCHEMA_VERSION
+    assert restored.to_rendered().png == b"\x89PNG"
+    assert restored.to_rendered().width == 8
+
+
+def test_planner_downgrades_missing_backend_capabilities() -> None:
+    capabilities = Capabilities(
+        js=False,
+        canvas_recording=False,
+        isolated_raster=False,
+        backdrop_blur=False,
+        full_slide_png=False,
+    )
+    rasters, backdrops, take_png, diagnostics = downgrade_plan(
+        frozenset({3}),
+        frozenset({4}),
+        capabilities=capabilities,
+        want_png=True,
+    )
+    assert rasters == frozenset()
+    assert backdrops == frozenset()
+    assert take_png is False
+    assert diagnostics
+    assert {item.code for item in diagnostics} == {"backend-capability"}
+    assert any(item.output is OutputKind.RASTERISED for item in diagnostics)
+    assert any(item.output is OutputKind.DROPPED for item in diagnostics)
+
+
+def test_capture_scripts_are_public_and_verbatim() -> None:
+    assert "getBoundingClientRect" in SNAPSHOT_JS
+    assert "CanvasRenderingContext2D" in RECORDER_JS
+    assert "data-chart" in SNAPSHOT_JS
+
+
+def test_open_round_trip_reuses_the_ir_and_does_not_launch_a_browser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Boom:
+        def __init__(self, **kwargs: object) -> None:
+            raise AssertionError(f"browser started: {kwargs}")
+
+    monkeypatch.setattr("domoxml.renderer.BrowserSession", _Boom)
+    slide = SlideIR(
+        width=12_192_000,
+        height=6_858_000,
+        contents=(
+            ShapeNode(
+                box=Box(x=0, y=0, width=100, height=100),
+                fill=SolidFill(color=Rgba(r=10, g=20, b=30)),
+            ),
+        ),
+        notes="Original",
+    )
+    deck = Deck.open(build_pptx([slide], faces=[]))
+    opened = deck[0]
+    assert isinstance(opened, Slide)
+    assert opened.origin == "pptx"
+    assert opened.dirty is False
+    opened.notes = (opened.notes or "") + "\nFollow up"
+    result = deck.render(Pptx())
+    assert result.pptx is not None
+    from domoxml.slides.read import read_pptx_result
+
+    assert read_pptx_result(result.pptx).slides[0].notes == "Original\nFollow up"
+
+
+def test_an_open_renderer_is_reused(monkeypatch: pytest.MonkeyPatch) -> None:
+    starts: list[int] = []
+
+    class _Fake:
+        def __init__(self, **kwargs: object) -> None:
+            _ = kwargs
+            starts.append(1)
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc: BaseException | None,
+            tb: TracebackType | None,
+        ) -> None:
+            return None
+
+        async def render(self, html: str, **kwargs: object) -> RenderedSlide:
+            _ = html
+            return RenderedSlide(
+                png=b"\x89PNG",
+                width=int(kwargs["width"]),  # type: ignore[arg-type]
+                height=int(kwargs["height"]),  # type: ignore[arg-type]
+                nodes=(),
+            )
+
+    monkeypatch.setattr("domoxml.renderer.BrowserSession", _Fake)
+    deck = Deck(Slide("<p>a</p>"))
+    with Renderer() as renderer:
+        deck.render(Pptx(), renderer=renderer)
+        deck.render(Pptx(), renderer=renderer)
+    assert starts == [1]

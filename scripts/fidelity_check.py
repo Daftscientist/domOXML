@@ -26,6 +26,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from domoxml import Deck, Slide
 from domoxml.core.fidelity import (
     align_candidate_png,
     compare,
@@ -36,8 +37,7 @@ from domoxml.core.fidelity import (
     render_pptx_to_pngs_via_graph,
 )
 from domoxml.core.fidelity.corpus import CorpusCase, load_corpus
-from domoxml.presentation import Presentation, Slide
-from domoxml.types import OutputFormat
+from domoxml.spec import Png, Pptx
 
 _BACKENDS = ("libreoffice", "graph")
 _TRANSIENT_RENDER_ERRORS = (
@@ -82,10 +82,10 @@ def _backend_available(backend: str) -> tuple[bool, str]:
 
 def _render_case(case: CorpusCase) -> tuple[tuple[bytes, ...], bytes]:
     """Render a corpus case to its source PNGs + built .pptx bytes."""
-    deck = Presentation(size=case.size)
+    deck = Deck(size=case.size)
     for html in case.slides:
         deck.add(Slide(html=html))
-    result = deck.render({OutputFormat.PNG, OutputFormat.PPTX})
+    result = deck.render(Png(), Pptx())
     if result.pptx is None:
         raise RuntimeError(f"case {case.name!r} produced no .pptx")
     return result.pngs, result.pptx

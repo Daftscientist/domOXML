@@ -2023,7 +2023,11 @@ def _slide(
                 )
                 if frame.table is not None:
                     contents.append(_with_pptx_identity(frame.table, element, slide_part))
-                    coverage.append(_native_reverse_coverage(slide_part, element))
+                    coverage.append(
+                        _native_reverse_coverage(slide_part, element).model_copy(
+                            update={"output_kind": "native-table"}
+                        )
+                    )
                     continue
                 diagram = diagram_shapes(element, package, slide_part)
                 if diagram is not None:
@@ -2175,6 +2179,7 @@ def _slide(
                             editability=Editability.COMPONENTS,
                             source_retention=source_retention,
                             reason=reason,
+                            output_kind="native-chart",
                         )
                     )
                 elif has_visual_layer and box is not None:

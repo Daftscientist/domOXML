@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from domoxml import Presentation, Slide
+from domoxml import Deck, Slide
 from domoxml.core.fidelity import compare, has_libreoffice, render_pptx_to_pngs
-from domoxml.types import OutputFormat, SlideSize
+from domoxml.spec import Png, Pptx
+from domoxml.types import SlideSize
 
 pytestmark = pytest.mark.integration
 
@@ -15,7 +16,7 @@ def test_rendered_pptx_is_faithful_to_its_source() -> None:
     if not has_libreoffice():
         pytest.skip("LibreOffice not installed")
 
-    deck = Presentation(size=SlideSize.WIDE_16_9)
+    deck = Deck(size=SlideSize.WIDE_16_9)
     deck.add(
         Slide(
             html=(
@@ -24,7 +25,7 @@ def test_rendered_pptx_is_faithful_to_its_source() -> None:
             )
         )
     )
-    result = deck.render({OutputFormat.PNG, OutputFormat.PPTX})
+    result = deck.render(Png(), Pptx())
     assert result.pptx is not None
 
     candidate = render_pptx_to_pngs(result.pptx)

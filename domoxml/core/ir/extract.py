@@ -198,6 +198,9 @@ _RASTER_TAGS = {"svg", "canvas", "video", "iframe"}
 # through ``_raster_shape`` / ``_isolated_node_crop``, so recording their calls yields exactly
 # the nodes that need an isolated capture, with no second predicate to drift out of sync.
 _RASTER_REQUESTS: ContextVar[set[int] | None] = ContextVar("_RASTER_REQUESTS", default=None)
+_MOTION_WARNINGS: ContextVar[list[ConversionWarning] | None] = ContextVar(
+    "_MOTION_WARNINGS", default=None
+)
 # The same dry-run trick for blurred-backdrop layers, which are captured separately from rasters.
 _BACKDROP_REQUESTS: ContextVar[set[int] | None] = ContextVar("_BACKDROP_REQUESTS", default=None)
 # 1x1 transparent PNG standing in for pixels that do not exist yet while planning.
@@ -1013,6 +1016,22 @@ def _animations(
                     ),
                 )
             )
+    from domoxml.css_motion import animations_from_css
+
+    for node in rendered.nodes:
+        if node.styles.get("domoxmlAnimate", "").strip():
+            continue
+        target = identities.base_id(node)
+        if target not in present:
+            continue
+        css_animations, diagnostics = animations_from_css(node, target=target, order=len(found))
+        for animation in css_animations:
+            found.append((float(len(found) + 1_000_000), animation))
+        sink = _MOTION_WARNINGS.get()
+        if sink is not None:
+            label = _label(node)
+            for code, message in diagnostics:
+                sink.append(ConversionWarning(message=f"{code}: {message}", element=label))
     return tuple(animation for _, animation in sorted(found, key=lambda item: item[0]))
 
 
@@ -2285,6 +2304,7 @@ def _emit_svg_shapes(
             editability=Editability.COMPONENTS if len(shapes) > 1 else Editability.SEMANTIC,
             output_count=len(shapes),
             reason="SVG drawn as editable shapes" if len(shapes) > 1 else "",
+            output_kind="svg-vector",
         )
     )
 
@@ -3085,7 +3105,10 @@ def extract_slide(rendered: RenderedSlide) -> ExtractResult:
             if authored is not None:
                 contents.append(identities.apply(authored, node))
                 consumed |= _subtree(node.index, children)
-                coverage.append(_native_coverage(_label(node)))
+                chart_coverage = _native_coverage(_label(node)).model_copy(
+                    update={"output_kind": "native-chart"}
+                )
+                coverage.append(chart_coverage)
                 continue
 
         if node.tag in ("video", "audio", "iframe", "model-viewer"):
@@ -3160,7 +3183,10 @@ def extract_slide(rendered: RenderedSlide) -> ExtractResult:
                     table = apply_table_geometry(table, geometry)
                 contents.append(identities.apply(table, node))
                 consumed |= _subtree(node.index, children)
-                coverage.append(_native_coverage(_label(node)))
+                table_coverage = _native_coverage(_label(node)).model_copy(
+                    update={"output_kind": "native-table"}
+                )
+                coverage.append(table_coverage)
                 continue
 
         # --- SVG custom-geometry interception ---
@@ -4017,11 +4043,18 @@ def extract_slide(rendered: RenderedSlide) -> ExtractResult:
                 ),
             )
         )
+    motion_warnings: list[ConversionWarning] = []
+    motion_token = _MOTION_WARNINGS.set(motion_warnings)
+    try:
+        animations = _animations(rendered, identities, {n.node_id for n in contents if n.node_id})
+    finally:
+        _MOTION_WARNINGS.reset(motion_token)
+    warnings.extend(motion_warnings)
     slide = SlideIR(
         width=width,
         height=height,
         contents=tuple(contents),
-        animations=_animations(rendered, identities, {n.node_id for n in contents if n.node_id}),
+        animations=animations,
         transition=transition,
         background=background,
         renderer_fallback=renderer_fallback,

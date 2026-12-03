@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Literal, cast
 
+from domoxml import Deck
 from domoxml.core.fidelity import (
     align_candidate_png,
     compare,
@@ -24,7 +25,6 @@ from domoxml.core.real_decks import (
     validate_real_deck_roundtrip,
 )
 from domoxml.core.roundtrip import render_html_roundtrip
-from domoxml.presentation import Presentation
 
 type Backend = Literal["libreoffice", "graph"]
 
@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         references_by_backend = {backend: _render(backend, case.pptx) for backend in active}
         source_backend = source_fallback_backend(case, active)
         fallback_pngs = tuple(references_by_backend[source_backend])
-        html = Presentation.from_pptx(case.pptx, fallback_pngs=fallback_pngs)
+        html = Deck.open(case.pptx, previews=fallback_pngs).to_html()
         errors = list(validate_real_deck(case, html))
         roundtrip = render_html_roundtrip(html)
         if roundtrip.pptx is None:

@@ -8,7 +8,7 @@ import sys
 from io import BytesIO
 from pathlib import Path
 
-from domoxml import Presentation
+from domoxml import Deck
 from domoxml.core.ir.model import ShapeNode
 from domoxml.slides.read import read_pptx
 from domoxml.types import Representation
@@ -102,7 +102,7 @@ def test_smartart_becomes_its_drawn_shapes_at_slide_coordinates() -> None:
 
 
 def test_smartart_reaches_html_as_editable_components_not_a_failure() -> None:
-    html = Presentation.from_pptx(_deck_with_smartart())
+    html = Deck.open(_deck_with_smartart()).to_html()
 
     [item] = [i for i in html.coverage.items if "SmartArt" in i.reason]
     assert item.representation is Representation.DECOMPOSED and item.output_count == 3
@@ -113,7 +113,7 @@ def test_smartart_reaches_html_as_editable_components_not_a_failure() -> None:
 
 
 def test_a_diagram_with_no_saved_drawing_is_still_preserved_not_lost() -> None:
-    html = Presentation.from_pptx(_deck_with_smartart(with_drawing=False))
+    html = Deck.open(_deck_with_smartart(with_drawing=False)).to_html()
 
     assert not any("SmartArt converted" in i.reason for i in html.coverage.items)
     assert any("data-domoxml-preserved-payload" in s.html for s in html.slides)
@@ -188,6 +188,6 @@ def test_two_unnamed_drawings_keep_the_frame_preserved_instead_of_guessing() -> 
         for name, content in parts.items():
             target.writestr(name, content)
 
-    html = Presentation.from_pptx(out.getvalue())
+    html = Deck.open(out.getvalue()).to_html()
 
     assert not any("SmartArt converted" in i.reason for i in html.coverage.items)

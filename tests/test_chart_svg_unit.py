@@ -14,7 +14,7 @@ from pptx.chart.data import CategoryChartData, XyChartData
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.util import Inches
 
-from domoxml import Presentation
+from domoxml import Deck
 from domoxml.core.chart_svg import chart_to_svg, format_number
 from domoxml.types import Representation
 
@@ -181,7 +181,7 @@ def _deck_with_charts() -> bytes:
 
 
 def test_pptx_charts_reach_html_as_vector_with_their_source_attached() -> None:
-    html = Presentation.from_pptx(_deck_with_charts())
+    html = Deck.open(_deck_with_charts()).to_html()
 
     charts = [item for item in html.coverage.items if "chart" in item.reason]
     assert len(charts) == 3

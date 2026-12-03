@@ -89,60 +89,32 @@ pip install -e ".[dev]"
 ```python
 from pathlib import Path
 
-from domoxml import Presentation, Slide
-from domoxml.types import OutputFormat, SlideSize
+from domoxml import Deck, Html, Png, Pptx, Slide
 
 
-deck = Presentation(size=SlideSize.WIDE_16_9)
-
-deck.add(
-    Slide(
-        html="""
-        <style>
-          body {
-            margin: 0;
-            background: #111827;
-            color: white;
-            font-family: Inter, sans-serif;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-          }
-
-          h1 {
-            font-size: 64px;
-            letter-spacing: -0.04em;
-          }
-
-          span {
-            color: #60a5fa;
-          }
-        </style>
-
-        <h1>
-          Coffee that tastes like <span>calm.</span>
-        </h1>
-        """
-    )
+deck = Deck()
+deck += Slide(
+    html="""
+    <style>
+      h1 { font-size: 64px; letter-spacing: -0.04em; }
+      span { color: #60a5fa; }
+    </style>
+    <h1>Coffee that tastes like <span>calm.</span></h1>
+    """,
+    notes="Open with the headline.",
 )
-
-result = deck.render({
-    OutputFormat.PPTX,
-    OutputFormat.PNG,
-    OutputFormat.HTML,
-})
-
-result.save(Path("out/"))
+deck.render(Pptx(), Png(), Html()).save(Path("out/"))
 ```
 
 The result can contain:
 
 ```text
 out/
-├── presentation.pptx
+├── deck.pptx
 ├── slide-01.png
 └── html/
-    └── slide-01.html
+    └── slides/
+        └── slide-01.html
 ```
 
 The `.pptx` is a real Office document rather than a screenshot wrapped in a PowerPoint package.
@@ -344,11 +316,12 @@ The implementation deliberately prefers improving native mappings over treating 
 ```python
 from pathlib import Path
 
-from domoxml import pptx_to_html
+from domoxml import Deck, Html
 
 
-html = pptx_to_html(Path("deck.pptx"))
-html.save(Path("out/html"))
+deck = Deck.open(Path("deck.pptx"))
+deck[0].notes = (deck[0].notes or "") + "\nFollow up."
+deck.save("out/html", Html())
 ```
 
 The reverse path is important.

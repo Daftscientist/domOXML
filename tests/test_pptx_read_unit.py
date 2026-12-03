@@ -15,7 +15,7 @@ from PIL import Image, ImageChops
 from pptx import Presentation as PptxPresentation
 from pptx.util import Inches
 
-from domoxml import Presentation, pptx_to_html
+from domoxml import Deck, pptx_to_html
 from domoxml.core.ir.model import (
     AutoNumberBullet,
     Blur,
@@ -1258,7 +1258,7 @@ def test_unsupported_over_overlay_uses_owned_source_render_and_re_emits() -> Non
     previous_metrics: tuple[int, int] | None = None
     previous_pngs: tuple[bytes, ...] | None = None
     for _cycle in range(2):
-        html = Presentation.from_pptx(current, fallback_pngs=fallback_pngs)
+        html = Deck.open(current, previews=fallback_pngs).to_html()
 
         assert 'data-domoxml-representation="element-layer"' in html.slides[0].html
         assert "data-domoxml-preserved-payload=" in html.slides[0].html
@@ -1347,7 +1347,7 @@ def _overlapping_unsupported_overlay_html() -> tuple[HtmlPresentation, str]:
     Image.new("RGB", (1280, 720), "#5D7893").save(rendered, "PNG")
 
     return (
-        Presentation.from_pptx(write_package(parts), fallback_pngs=(rendered.getvalue(),)),
+        Deck.open(write_package(parts), previews=(rendered.getvalue(),)).to_html(),
         slide_part,
     )
 
@@ -1383,7 +1383,7 @@ def test_exposes_generated_pptx_as_html() -> None:
     assert "Coffee " in html.slides[0].html and "calm" in html.slides[0].html
     assert len(html.assets) == 1
     assert html.coverage.count(Representation.NATIVE) == 3
-    assert Presentation.from_pptx(pptx) == html
+    assert Deck.open(pptx).to_html() == html
 
 
 def test_node_identity_and_provenance_round_trip_through_private_extension() -> None:

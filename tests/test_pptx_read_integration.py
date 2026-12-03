@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from domoxml import Presentation, Slide, pptx_to_html
+from domoxml import Deck, Slide, pptx_to_html
 from domoxml.core.fidelity import compare
 from domoxml.core.ir.model import (
     Box,
@@ -16,13 +16,13 @@ from domoxml.core.ir.model import (
     Transform,
 )
 from domoxml.slides.pptx import build_pptx
-from domoxml.types import OutputFormat
+from domoxml.spec import Png, Pptx
 
 pytestmark = pytest.mark.integration
 
 
 def test_generated_pptx_round_trips_to_browser_renderable_html() -> None:
-    deck = Presentation()
+    deck = Deck()
     deck.add(
         Slide(
             html=(
@@ -32,13 +32,14 @@ def test_generated_pptx_round_trips_to_browser_renderable_html() -> None:
             )
         )
     )
-    rendered = deck.render({OutputFormat.PNG, OutputFormat.PPTX})
+    rendered = deck.render(Png(), Pptx())
     assert rendered.pptx is not None
 
     html = pptx_to_html(rendered.pptx)
     assert len(html.slides) == 1
-    round_trip = Presentation(css=html.css).add(Slide(html=html.slides[0].html))
-    rerendered = round_trip.render({OutputFormat.PNG})
+    round_trip = Deck(css=html.css)
+    round_trip.add(Slide(html=html.slides[0].html))
+    rerendered = round_trip.render(Png())
 
     report = compare(rendered.pngs[0], rerendered.pngs[0])
     assert report.similarity >= 0.95

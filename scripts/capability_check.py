@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
+from domoxml import Deck, Slide
 from domoxml.core.capabilities import (
     CapabilityDirection,
     CapabilityFixture,
@@ -23,8 +25,9 @@ from domoxml.core.fidelity import (
     render_pptx_to_pngs,
 )
 from domoxml.core.roundtrip import render_html_roundtrip
-from domoxml.presentation import Presentation, Slide
-from domoxml.types import HtmlPresentation, OutputFormat, RenderResult
+from domoxml.deck import Render
+from domoxml.spec import Png, Pptx
+from domoxml.types import HtmlPresentation
 
 _TRANSIENT_RENDER_ERRORS = (
     "Unable to capture screenshot",
@@ -37,19 +40,19 @@ def _is_transient_render_error(error: Exception) -> bool:
     return any(token in message for token in _TRANSIENT_RENDER_ERRORS)
 
 
-def _render_forward(fixture: CapabilityFixture) -> RenderResult:
-    return (
-        Presentation().add(Slide(html=fixture.html)).render({OutputFormat.PNG, OutputFormat.PPTX})
-    )
+def _render_forward(fixture: CapabilityFixture) -> Render:
+    deck = Deck()
+    deck.add(Slide(html=fixture.html))
+    return deck.render(Png(), Pptx())
 
 
-def _render_reverse_html(html: HtmlPresentation) -> RenderResult:
+def _render_reverse_html(html: HtmlPresentation) -> Render:
     return render_html_roundtrip(html)
 
 
 def _validate_forward_visual(
     fixture: CapabilityFixture,
-    source: RenderResult,
+    source: Any,
     candidates: list[bytes],
     out_dir: Path | None = None,
     *,
@@ -112,7 +115,7 @@ def _validate_forward_visual(
 def _validate_reverse_visual(
     fixture: CapabilityFixture,
     source_pngs: tuple[bytes, ...],
-    reverse: RenderResult,
+    reverse: Any,
     out_dir: Path | None = None,
     *,
     report_scores: bool = False,
@@ -178,8 +181,8 @@ def _validate_reverse_visual(
 
 def _validate_convergence_visual(
     fixture: CapabilityFixture,
-    previous: RenderResult,
-    candidate: RenderResult,
+    previous: Any,
+    candidate: Any,
     cycle: int,
     out_dir: Path | None = None,
     *,
@@ -247,7 +250,7 @@ def _validate_fixture(
 ) -> tuple[str, ...]:
     errors: list[str] = []
     source_pptx = fixture.pptx
-    forward: RenderResult | None = None
+    forward: Render | None = None
     source_pptx_pngs: tuple[bytes, ...] = fixture.reverse_render_pngs
 
     if fixture.direction in (CapabilityDirection.FORWARD, CapabilityDirection.BOTH):
@@ -289,14 +292,14 @@ def _validate_fixture(
         )
         if has_reverse_threshold and forward_visual_available and not source_pptx_pngs:
             source_pptx_pngs = tuple(render_pptx_to_pngs(source_pptx))
-        reverse = Presentation.from_pptx(
+        reverse = Deck.open(
             source_pptx,
-            fallback_pngs=source_pptx_pngs or None,
-        )
+            previews=source_pptx_pngs or None,
+        ).to_html()
         errors.extend(
             f"reverse: {error}" for error in validate_reverse_capability(fixture, reverse)
         )
-        previous_roundtrip: RenderResult | None = None
+        previous_roundtrip: Render | None = None
         for cycle in range(1, fixture.roundtrip.cycles + 1):
             roundtrip = _render_reverse_html(reverse)
             errors.extend(
@@ -335,10 +338,10 @@ def _validate_fixture(
                 if roundtrip.pptx is None:
                     errors.append(f"roundtrip cycle {cycle}: produced no PPTX for next cycle")
                     break
-                reverse = Presentation.from_pptx(
+                reverse = Deck.open(
                     roundtrip.pptx,
-                    fallback_pngs=roundtrip.pngs or None,
-                )
+                    previews=roundtrip.pngs or None,
+                ).to_html()
                 errors.extend(
                     f"reverse cycle {cycle + 1}: {error}"
                     for error in validate_reverse_capability(fixture, reverse)

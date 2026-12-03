@@ -101,7 +101,9 @@ def _web_index(captured_fonts: dict[str, bytes]) -> dict[FaceKey, bytes]:
     return index
 
 
-def _raw_bytes(key: FaceKey, web_index: dict[FaceKey, bytes]) -> bytes | None:
+def _raw_bytes(
+    key: FaceKey, web_index: dict[FaceKey, bytes], *, allow_system: bool
+) -> bytes | None:
     """The best source bytes for a used face: exact web font, then its regular web weight,
     then the system file. ``None`` means the family isn't available anywhere."""
     family, bold, italic = key
@@ -110,6 +112,8 @@ def _raw_bytes(key: FaceKey, web_index: dict[FaceKey, bytes]) -> bytes | None:
         return web_index[(lower, bold, italic)]
     if (lower, False, False) in web_index:
         return web_index[(lower, False, False)]
+    if not allow_system:
+        return None
     path = _resolve_system_file(family, bold=bold, italic=italic)
     return path.read_bytes() if path is not None else None
 
@@ -133,19 +137,27 @@ def _used_faces(slides: list[SlideIR]) -> list[FaceKey]:
 
 
 def resolve_faces(
-    slides: list[SlideIR], *, captured_fonts: dict[str, bytes] | None = None
+    slides: list[SlideIR],
+    *,
+    captured_fonts: dict[str, bytes] | None = None,
+    extra_faces: list[tuple[str, bool, bool, bytes]] | None = None,
+    allow_system: bool = True,
 ) -> tuple[list[FontFace], list[ConversionWarning]]:
     """Resolve every concrete (family, bold, italic) the slides use to an embeddable face.
 
     Returns the faces plus a warning for each family that couldn't be resolved or embedded —
-    so an un-embeddable font is surfaced, never silently dropped.
+    so an un-embeddable font is surfaced, never silently dropped. ``extra_faces`` are files
+    registered on the deck, indexed by the CSS family name even when the name table differs.
+    ``allow_system`` turns off installed-font lookup.
     """
     web_index = _web_index(captured_fonts or {})
+    for family, bold, italic, data in extra_faces or []:
+        web_index.setdefault((family.lower(), bold, italic), data)
     faces: list[FontFace] = []
     warnings: list[ConversionWarning] = []
     for key in _used_faces(slides):
         family, bold, italic = key
-        raw = _raw_bytes(key, web_index)
+        raw = _raw_bytes(key, web_index, allow_system=allow_system)
         if raw is None:
             warnings.append(
                 ConversionWarning(

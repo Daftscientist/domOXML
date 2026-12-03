@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
+from domoxml import Deck
 from domoxml.core.ir.model import PreservedNode, TableNode
 from domoxml.core.opc import OpcPackage
 from domoxml.core.real_decks import (
@@ -21,7 +22,6 @@ from domoxml.core.real_decks import (
     validate_real_deck,
     validate_real_deck_roundtrip,
 )
-from domoxml.presentation import Presentation
 from domoxml.slides import build_pptx, read_pptx_result
 from domoxml.types import Editability, Representation, SourceRetention
 from scripts.real_deck_check import source_fallback_backend
@@ -75,7 +75,7 @@ def test_repository_derived_real_decks_have_verified_source_digests() -> None:
 
 def test_repository_real_decks_match_reverse_contracts() -> None:
     for case in load_real_decks(Path("real-decks/pptx")):
-        html = Presentation.from_pptx(case.pptx, fallback_pngs=_fallback_pngs(case.package.slides))
+        html = Deck.open(case.pptx, previews=_fallback_pngs(case.package.slides)).to_html()
         assert validate_real_deck(case, html) == ()
 
 
@@ -143,7 +143,7 @@ def test_real_deck_roundtrip_rejects_dropped_slides() -> None:
 
 def test_real_deck_count_contracts_reject_missing_reverse_and_roundtrip_content() -> None:
     case = load_real_decks(Path("real-decks/pptx"))[0]
-    html = Presentation.from_pptx(case.pptx)
+    html = Deck.open(case.pptx).to_html()
     reverse = case.reverse.model_copy(
         update={
             "html_count": {"token-that-is-not-present": 1},
@@ -196,7 +196,7 @@ def test_real_deck_validators_return_invalid_zip_diagnostics() -> None:
             ),
         }
     )
-    valid_html = Presentation.from_pptx(case.pptx)
+    valid_html = Deck.open(case.pptx).to_html()
 
     expected = "invalid OPC package: expected a ZIP archive"
     assert expected in validate_real_deck(invalid_case, valid_html)

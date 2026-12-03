@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 # Walks the rendered DOM and, per element, captures its box, direct text, ordered inline
 # text runs, the computed styles the extractor needs, and enough structure (index/parent)
 # to let the extractor rasterise an element together with its subtree. This is the raw material.
-_SNAPSHOT_JS = """
+SNAPSHOT_JS = """
 () => {
   const pick = (cs) => ({
     color: cs.color, appearance: cs.appearance, backgroundColor: cs.backgroundColor,
@@ -126,6 +126,7 @@ _SNAPSHOT_JS = """
     return { depth, listType, ordinal };
   };
   const consolidatesText = (root) => {
+    if (root.getAttribute('data-domoxml-text-body') === 'never') return false;
     if (root.getAttribute('data-domoxml-text-body') === 'true') return true;
     const style = getComputedStyle(root);
     const display = style.display;
@@ -354,6 +355,23 @@ _SNAPSHOT_JS = """
     el.dataset.domoxmlCaptureIndex = String(index);
     const computed = getComputedStyle(el);
     const styles = pick(computed);
+    const motionName = computed.animationName;
+    if (motionName && motionName !== 'none') {
+      styles.domoxmlCssAnimationName = motionName;
+      styles.domoxmlCssAnimationDuration = computed.animationDuration;
+      styles.domoxmlCssAnimationDelay = computed.animationDelay;
+      styles.domoxmlCssAnimationTiming = computed.animationTimingFunction;
+    }
+    const dxStep = computed.getPropertyValue('--dx-step').trim();
+    const dxTrigger = computed.getPropertyValue('--dx-trigger').trim();
+    if (dxStep) styles.domoxmlDxStep = dxStep;
+    if (dxTrigger) styles.domoxmlDxTrigger = dxTrigger;
+    if (computed.transitionProperty && computed.transitionProperty !== 'all'
+        && computed.transitionDuration && computed.transitionDuration !== '0s') {
+      styles.domoxmlCssTransitionProperty = computed.transitionProperty;
+      styles.domoxmlCssTransitionDuration = computed.transitionDuration;
+      styles.domoxmlCssTransitionDelay = computed.transitionDelay;
+    }
     const tag = el.tagName.toLowerCase();
     if (el.hasAttribute('data-domoxml-group')) {
       styles.domoxmlGroupWrapperLeft = computed.left;
@@ -1343,17 +1361,37 @@ class BrowserSession:
             slide = await session.render(html, width=1280, height=720)
     """
 
-    def __init__(self, *, scale: float = 2.0) -> None:
+    def __init__(
+        self,
+        *,
+        scale: float = 2.0,
+        headless: bool = True,
+        executable_path: str | None = None,
+    ) -> None:
         self._scale = scale
+        self._headless = headless
+        self._executable_path = executable_path
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
+
+    @property
+    def scale(self) -> float:
+        """Device pixel ratio for this session. Capture may override it per page."""
+        return self._scale
+
+    @scale.setter
+    def scale(self, value: float) -> None:
+        self._scale = value
 
     async def __aenter__(self) -> Self:
         from playwright.async_api import async_playwright
 
         self._playwright = await async_playwright().start()
         try:
-            self._browser = await self._playwright.chromium.launch(headless=True)
+            launch: dict[str, object] = {"headless": self._headless}
+            if self._executable_path:
+                launch["executable_path"] = self._executable_path
+            self._browser = await self._playwright.chromium.launch(**launch)  # type: ignore[arg-type]
         except BaseException:
             # __aexit__ won't run if __aenter__ raises — clean up the started Playwright here.
             await self._playwright.stop()
@@ -1444,7 +1482,7 @@ class BrowserSession:
             raise RuntimeError("BrowserSession must be entered via 'async with' before render()")
         context = await self._browser.new_context(
             viewport={"width": width, "height": height},
-            device_scale_factor=self._scale,
+            device_scale_factor=self.scale,
         )
         resources: dict[str, bytes] = {}
 
@@ -1479,8 +1517,13 @@ class BrowserSession:
             await page.route("**/*", _capture)
             await page.set_content(html, wait_until="load")
             await page.evaluate("() => document.fonts.ready.then(() => true)")
+            # Animations are recorded as how the slide got to its end state, so the
+            # snapshot and the PNG show shapes where they finish.
+            await page.evaluate(
+                "() => { for (const animation of document.getAnimations()) animation.finish(); }"
+            )
             png = await page.screenshot(type="png") if capture_png else None
-            raw: list[dict[str, Any]] = await page.evaluate(_SNAPSHOT_JS)
+            raw: list[dict[str, Any]] = await page.evaluate(SNAPSHOT_JS)
             nodes = tuple(RenderedNode.model_validate(node) for node in raw)
             snapshot = RenderedSlide(
                 png=png,

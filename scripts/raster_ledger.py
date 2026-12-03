@@ -25,12 +25,13 @@ from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
 
-from domoxml import Presentation, Slide
+from domoxml import Deck, Slide
 from domoxml.core.fidelity.libreoffice import render_pptx_to_pngs
 from domoxml.core.fidelity.score import compare
 from domoxml.core.ir import extract_slide
 from domoxml.core.render import BrowserSession, compose_page
-from domoxml.types import OutputFormat, Theme
+from domoxml.spec import Png, Pptx
+from domoxml.types import Theme
 
 FIDELITY = Path(__file__).resolve().parent.parent / "fidelity"
 BASELINE = FIDELITY / "raster-ledger.json"
@@ -117,8 +118,9 @@ async def similarity(html: str) -> float:
     Native is not the same as faithful: a feature can be dropped without a raster, so a case only
     counts as done when it also looks right.
     """
-    deck = Presentation().add(Slide(html=html))
-    rendered = await deck.arender({OutputFormat.PPTX, OutputFormat.PNG})
+    deck = Deck()
+    deck.add(Slide(html=html))
+    rendered = await deck.arender(Pptx(), Png())
     assert rendered.pptx is not None and rendered.pngs
     candidate = render_pptx_to_pngs(rendered.pptx)[0]
     report = compare(rendered.pngs[0], candidate)

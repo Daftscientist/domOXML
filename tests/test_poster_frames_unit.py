@@ -7,7 +7,7 @@ from __future__ import annotations
 from io import BytesIO
 from pathlib import Path
 
-from domoxml import Presentation
+from domoxml import Deck
 from domoxml.types import Representation
 
 
@@ -62,7 +62,7 @@ def test_a_3d_model_frame_reads_as_a_native_model_with_the_poster_saved_with_it(
 
     deck = _deck_with_3d_model()
     [node] = [n for n in read_pptx(deck)[0].contents if isinstance(n, MediaNode)]
-    html = Presentation.from_pptx(deck)
+    html = Deck.open(deck).to_html()
 
     assert node.kind == "model" and node.media_data is not None and node.poster_fill is not None
     assert all(i.representation is Representation.NATIVE for i in html.coverage.items)
@@ -80,7 +80,7 @@ def test_a_model_frame_that_is_not_binary_gltf_stays_preserved_source() -> None:
     xml = rewrite_root_xml(node, shape_id=9, allocate_shape_id=lambda: 10, relationship_ids={})
 
     assert 'Requires="am3d"' in xml and "xmlns:am3d=" in xml
-    html = Presentation.from_pptx(deck)
+    html = Deck.open(deck).to_html()
     layers = [i for i in html.coverage.items if i.representation is Representation.ELEMENT_LAYER]
     assert len(layers) == 1 and "poster picture" in layers[0].reason
 

@@ -151,6 +151,8 @@ class CoverageItem(BaseModel):
     output_count: int = Field(default=1, ge=0)
     raster_area_emu2: int = Field(default=0, ge=0)
     reason: str = ""
+    # Stable output category for reports. Empty means "classify from the element and node".
+    output_kind: str = ""
 
     @model_validator(mode="after")
     def _representation_is_coherent(self) -> CoverageItem:

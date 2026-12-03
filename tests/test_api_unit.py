@@ -164,7 +164,16 @@ def test_planner_downgrades_missing_backend_capabilities() -> None:
 def test_capture_scripts_are_public_and_verbatim() -> None:
     assert "getBoundingClientRect" in SNAPSHOT_JS
     assert "CanvasRenderingContext2D" in RECORDER_JS
-    assert "data-chart" in SNAPSHOT_JS
+    assert "data-domoxml-node-id" in SNAPSHOT_JS
+    for authoring in (
+        "data-chart",
+        "data-animate",
+        "data-notes",
+        "data-transition",
+        "data-domoxml-text-body",
+        "data-domoxml-slide-fallback",
+    ):
+        assert authoring not in SNAPSHOT_JS
 
 
 def test_open_round_trip_reuses_the_ir_and_does_not_launch_a_browser(
@@ -243,11 +252,12 @@ def test_named_font_weights_are_not_parsed_as_integers() -> None:
     assert _weight("450") == 450
 
 
-def test_text_box_override_writes_a_real_html_attribute() -> None:
+def test_text_box_override_writes_a_class_not_an_attribute() -> None:
     from domoxml.deck import _inject_text_boxes
 
     html = _inject_text_boxes('<div id="box">Hi</div>', {"#box": TextMerge.ALWAYS})
-    assert 'data-domoxml-text-body="true"' in html
+    assert 'class="domoxml-text-body"' in html
+    assert "data-domoxml-text-body" not in html
     assert "\\" not in html
 
 

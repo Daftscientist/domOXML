@@ -21,7 +21,11 @@ type FillResolver = Callable[[RenderedNode], tuple[Fill | None, str | None]]
 
 
 def extract_transition(styles: dict[str, str]) -> SlideTransition | None:
-    """Read captured ``data-transition*`` values into the canvas IR."""
+    """Read a transition previously stamped into captured styles.
+
+    The browser snapshot does not copy ``data-transition*``. Callers that still carry a
+    transition put it on the slide through the Python API, which overwrites this value.
+    """
     raw_type = styles.get("domoxmlTransition", "").strip()
     if not raw_type:
         return None

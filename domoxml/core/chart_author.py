@@ -1,6 +1,6 @@
 """Author a native chart part from a small data spec.
 
-HTML has no chart element, so a chart is written as ``data-chart='{...}'`` on a block: a type
+HTML has no chart element, so a chart spec is a JSON object: a type
 (``bar``, ``column``, ``line``, ``pie``), the category labels and one or more named series. The
 spec becomes a real ``c:chartSpace`` part (its data cached beside an embedded workbook, so
 PowerPoint draws it, styles it and opens Edit Data natively), wrapped in the graphic frame that

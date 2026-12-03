@@ -19,6 +19,7 @@ from domoxml.core.fonts import resolve_faces
 from domoxml.core.html import serialize_canvas
 from domoxml.core.ir.extract import extract_slide
 from domoxml.core.ir.model import Animation, PictureFill, PreservedNode, SlideIR, SlideTransition
+from domoxml.core.render.browser import RenderedNode, RenderedSlide
 from domoxml.core.render.page import compose_page
 from domoxml.core.units import EMU_PER_INCH, pixels
 from domoxml.diagnostics import (
@@ -532,7 +533,7 @@ class Deck:
                         output=OutputKind.RASTERISED,
                     )
                 )
-            rendered = shot.to_rendered()
+            rendered = _stamp_charts(shot.to_rendered(), slide.charts)
             captured_fonts.update(shot.resources)
             extracted = extract_slide(rendered)
             updated = _apply_fields(slide, extracted.slide, rendered.png)
@@ -795,7 +796,24 @@ def _inject_chart(html: str, chart: Chart) -> str:
         legend=chart.legend,
     )
     svg = chart_to_svg(chart_part_xml(spec), width_px=640, height_px=360) or ""
-    payload = json.dumps(
+    pattern = re.compile(
+        rf"(<(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*\bid=[\"']{re.escape(element_id)}[\"'][^>]*))(?P<end>/?>)"
+    )
+    match = pattern.search(html)
+    if match is None:
+        return html
+    opening = f"<{match.group('tag')}{match.group('attrs')}>"
+    if match.group("end") == "/>" or match.group("end") == ">":
+        close = f"</{match.group('tag')}>"
+        rest = html[match.end() :]
+        if rest.lstrip().startswith(close):
+            return html[: match.start()] + opening + svg + rest
+        return html[: match.start()] + opening + svg + rest
+    return html
+
+
+def _chart_payload(chart: Chart) -> str:
+    return json.dumps(
         {
             "type": chart.kind,
             "title": chart.title or "",
@@ -812,36 +830,67 @@ def _inject_chart(html: str, chart: Chart) -> str:
         },
         separators=(",", ":"),
     )
-    pattern = re.compile(
-        rf"(<(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*\bid=[\"']{re.escape(element_id)}[\"'][^>]*))(?P<end>/?>)"
-    )
-    match = pattern.search(html)
-    if match is None:
-        return html
-    attrs = match.group("attrs")
-    if "data-chart=" not in attrs:
-        attrs = attrs + " data-chart='" + payload.replace("'", "&#39;") + "'"
-    opening = f"<{match.group('tag')}{attrs}>"
-    if match.group("end") == "/>" or match.group("end") == ">":
-        close = f"</{match.group('tag')}>"
-        rest = html[match.end() :]
-        if rest.lstrip().startswith(close):
-            return html[: match.start()] + opening + svg + rest
-        return html[: match.start()] + opening + svg + rest
-    return html
+
+
+def _stamp_charts(rendered: RenderedSlide, charts: Sequence[Chart]) -> RenderedSlide:
+    """Attach chart specs by element id. The snapshot does not read ``data-chart``."""
+    payloads: dict[str, str] = {}
+    for chart in charts:
+        if chart.kind == "preserved":
+            continue
+        element_id = _element_id(chart.target)
+        if element_id is not None:
+            payloads[element_id] = _chart_payload(chart)
+    if not payloads:
+        return rendered
+    nodes: list[RenderedNode] = []
+    for node in rendered.nodes:
+        payload = payloads.get(node.styles.get("domoxmlElementId", ""))
+        if payload is None:
+            nodes.append(node)
+            continue
+        styles = dict(node.styles)
+        styles["domoxmlChart"] = payload
+        nodes.append(node.model_copy(update={"styles": styles}))
+    return rendered.model_copy(update={"nodes": tuple(nodes)})
 
 
 def _inject_text_boxes(html: str, boxes: Mapping[str, TextMerge]) -> str:
     for selector, mode in boxes.items():
         if mode is TextMerge.AUTO:
             continue
-        value = "true" if mode is TextMerge.ALWAYS else "never"
+        class_name = "domoxml-text-body" if mode is TextMerge.ALWAYS else "domoxml-text-body-never"
         element_id = _element_id(selector)
         if element_id is None:
             continue
-        pattern = re.compile(rf"(\bid=[\"']{re.escape(element_id)}[\"'])")
-        html = pattern.sub(rf'\1 data-domoxml-text-body="{value}"', html, count=1)
+        html = _add_class(html, element_id, class_name)
     return html
+
+
+def _add_class(html: str, element_id: str, class_name: str) -> str:
+    """Add ``class_name`` to the element whose ``id`` is ``element_id``."""
+    pattern = re.compile(
+        rf"(<(?P<tag>[A-Za-z][\w:-]*)\b(?P<attrs>[^>]*\bid=[\"']{re.escape(element_id)}[\"'][^>]*))"
+        rf"(?P<end>\s*/?>)"
+    )
+    match = pattern.search(html)
+    if match is None:
+        return html
+    attrs = match.group("attrs")
+    class_match = re.search(r"""\bclass=(["'])(.*?)\1""", attrs)
+    if class_match is not None:
+        existing = class_match.group(2).split()
+        if class_name in existing:
+            return html
+        replacement = class_match.group(2) + " " + class_name
+        attrs = attrs[: class_match.start(2)] + replacement + attrs[class_match.end(2) :]
+    else:
+        attrs = attrs + f' class="{class_name}"'
+    return (
+        html[: match.start()]
+        + f"<{match.group('tag')}{attrs}{match.group('end')}"
+        + html[match.end() :]
+    )
 
 
 _PRESET_CSS: dict[Effect, tuple[str, str]] = {
@@ -1159,7 +1208,11 @@ def _bytes(source: Path | str | bytes | IO[bytes]) -> bytes:
 
 
 def _notes_and_transition(html: str) -> tuple[str | None, Transition | None]:
-    """Read the notes and transition the HTML serializer still writes onto the slide root."""
+    """Read notes and transition from the HTML bundle the serializer writes.
+
+    This is the bundle encoding, not a browser authoring path. The snapshot ignores
+    these attributes.
+    """
     notes_match = re.search(r"\bdata-notes=\"([^\"]*)\"", html)
     notes = None
     if notes_match is not None:

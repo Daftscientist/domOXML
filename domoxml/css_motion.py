@@ -45,20 +45,20 @@ def css_time_ms(value: str, default: int) -> int:
 
 def animations_from_css(
     node: RenderedNode, *, target: str, order: int
-) -> tuple[tuple[Animation, ...], tuple[tuple[str, str], ...]]:
-    """Animations declared in CSS on ``node``, plus ``(code, message)`` diagnostics."""
+) -> tuple[tuple[tuple[float, Animation], ...], tuple[tuple[str, str], ...]]:
+    """Animations declared in CSS on ``node``, plus ``(code, message)`` diagnostics.
+
+    Each animation is paired with its ``--dx-order`` sort key (document order when omitted)
+    so effects interleaved across elements keep the sequence the stylesheet recorded.
+    """
     styles = node.styles
-    step_raw = styles.get("domoxmlDxStep", "").strip()
+    step_values = _list(styles.get("domoxmlDxStep", ""))
+    amount_values = _list(styles.get("domoxmlDxAmount", ""))
+    order_values = _list(styles.get("domoxmlDxOrder", ""))
     trigger = styles.get("domoxmlDxTrigger", "").strip() or "click"
-    step = 0
-    if step_raw:
-        try:
-            step = max(0, int(float(step_raw)))
-        except ValueError:
-            step = 0
     names = _list(styles.get("domoxmlCssAnimationName", ""))
     diagnostics: list[tuple[str, str]] = []
-    found: list[Animation] = []
+    found: list[tuple[float, Animation]] = []
     if names:
         durations = _list(styles.get("domoxmlCssAnimationDuration", ""))
         delays = _list(styles.get("domoxmlCssAnimationDelay", ""))
@@ -82,28 +82,36 @@ def animations_from_css(
                 )
                 continue
             found.append(
-                Animation(
-                    target=target,
-                    effect=effect,  # type: ignore[arg-type]
-                    step=step,
-                    delay_ms=css_time_ms(delays[index] if index < len(delays) else "0s", 0),
-                    duration_ms=max(
-                        1, css_time_ms(durations[index] if index < len(durations) else "0.5s", 500)
+                (
+                    _order_at(order_values, index, order + index),
+                    Animation(
+                        target=target,
+                        effect=effect,  # type: ignore[arg-type]
+                        amount=_amount_at(amount_values, index),
+                        step=_step_at(step_values, index),
+                        delay_ms=css_time_ms(_at(delays, index, "0s"), 0),
+                        duration_ms=max(1, css_time_ms(_at(durations, index, "0.5s"), 500)),
                     ),
                 )
             )
-    elif styles.get("domoxmlCssTransitionProperty") and (step_raw or trigger not in ("", "click")):
+    elif styles.get("domoxmlCssTransitionProperty") and (
+        step_values or trigger not in ("", "click")
+    ):
         prop = styles["domoxmlCssTransitionProperty"]
         if "opacity" in prop and "transform" not in prop:
             diagnostics.append(("effect-approx", "CSS transition of opacity mapped to a fade"))
             found.append(
-                Animation(
-                    target=target,
-                    effect="fade",
-                    step=step,
-                    delay_ms=css_time_ms(styles.get("domoxmlCssTransitionDelay", "0s"), 0),
-                    duration_ms=max(
-                        1, css_time_ms(styles.get("domoxmlCssTransitionDuration", "0.5s"), 500)
+                (
+                    float(order),
+                    Animation(
+                        target=target,
+                        effect="fade",
+                        step=_step_at(step_values, 0),
+                        delay_ms=css_time_ms(styles.get("domoxmlCssTransitionDelay", "0s"), 0),
+                        duration_ms=max(
+                            1,
+                            css_time_ms(styles.get("domoxmlCssTransitionDuration", "0.5s"), 500),
+                        ),
                     ),
                 )
             )
@@ -123,8 +131,6 @@ def animations_from_css(
         )
     if trigger not in {"click", "with-previous", "after-previous", ""}:
         diagnostics.append(("effect-unmapped", f"unknown --dx-trigger {trigger!r}"))
-    # ``order`` keeps document order when several elements share a click step.
-    _ = order
     return tuple(found), tuple(diagnostics)
 
 
@@ -132,6 +138,35 @@ def _list(value: str) -> list[str]:
     if not value or value == "none":
         return []
     return [part.strip() for part in value.split(",") if part.strip() and part.strip() != "none"]
+
+
+def _at(values: list[str], index: int, default: str) -> str:
+    if not values:
+        return default
+    return values[index] if index < len(values) else values[-1]
+
+
+def _step_at(values: list[str], index: int) -> int:
+    try:
+        return max(0, int(float(_at(values, index, "0"))))
+    except ValueError:
+        return 0
+
+
+def _amount_at(values: list[str], index: int) -> float:
+    try:
+        return max(-100_000.0, min(100_000.0, float(_at(values, index, "0"))))
+    except ValueError:
+        return 0.0
+
+
+def _order_at(values: list[str], index: int, default: int) -> float:
+    if index >= len(values):
+        return float(default)
+    try:
+        return float(values[index])
+    except ValueError:
+        return float(default)
 
 
 def _effect_for(name: str, keyframes: str) -> str | None:

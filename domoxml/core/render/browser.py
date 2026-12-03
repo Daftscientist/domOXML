@@ -126,8 +126,8 @@ SNAPSHOT_JS = """
     return { depth, listType, ordinal };
   };
   const consolidatesText = (root) => {
-    if (root.getAttribute('data-domoxml-text-body') === 'never') return false;
-    if (root.getAttribute('data-domoxml-text-body') === 'true') return true;
+    if (root.classList.contains('domoxml-text-body-never')) return false;
+    if (root.classList.contains('domoxml-text-body')) return true;
     const style = getComputedStyle(root);
     const display = style.display;
     if (display !== 'flex' && display !== 'inline-flex') return false;
@@ -361,11 +361,25 @@ SNAPSHOT_JS = """
       styles.domoxmlCssAnimationDuration = computed.animationDuration;
       styles.domoxmlCssAnimationDelay = computed.animationDelay;
       styles.domoxmlCssAnimationTiming = computed.animationTimingFunction;
+      const wanted = new Set(motionName.split(',').map((name) => name.trim()).filter(Boolean));
+      const chunks = [];
+      for (const sheet of document.styleSheets) {
+        let rules;
+        try { rules = sheet.cssRules; } catch (e) { continue; }
+        for (const rule of rules) {
+          if (rule.type === 7 && wanted.has(rule.name)) chunks.push(rule.cssText);
+        }
+      }
+      if (chunks.length) styles.domoxmlKeyframes = chunks.join('\\n');
     }
     const dxStep = computed.getPropertyValue('--dx-step').trim();
     const dxTrigger = computed.getPropertyValue('--dx-trigger').trim();
+    const dxAmount = computed.getPropertyValue('--dx-amount').trim();
+    const dxOrder = computed.getPropertyValue('--dx-order').trim();
     if (dxStep) styles.domoxmlDxStep = dxStep;
     if (dxTrigger) styles.domoxmlDxTrigger = dxTrigger;
+    if (dxAmount) styles.domoxmlDxAmount = dxAmount;
+    if (dxOrder) styles.domoxmlDxOrder = dxOrder;
     if (computed.transitionProperty && computed.transitionProperty !== 'all'
         && computed.transitionDuration && computed.transitionDuration !== '0s') {
       styles.domoxmlCssTransitionProperty = computed.transitionProperty;
@@ -585,20 +599,10 @@ SNAPSHOT_JS = """
       styles.domoxmlColSpan = String(el.colSpan || 1);
       styles.domoxmlRowSpan = String(el.rowSpan || 1);
     }
-    // For the slide root element (first child of body), capture data-transition* attributes
-    // so the extractor can recover SlideTransition IR.
-    if (el.parentElement === document.body) {
-      const tr = el.getAttribute('data-transition');
-      const trDur = el.getAttribute('data-transition-duration');
-      const trDir = el.getAttribute('data-transition-direction');
-      if (tr) styles.domoxmlTransition = tr;
-      if (trDur) styles.domoxmlTransitionDuration = trDur;
-      if (trDir) styles.domoxmlTransitionDirection = trDir;
-      const notes = el.getAttribute('data-notes');
-      if (notes && notes.trim()) styles.domoxmlNotes = notes;
-    }
     // Stable Canvas IR identity/provenance emitted by normalized HTML. Keep it separate from
     // computed CSS so a PPTX -> HTML -> PPTX cycle can recover source ownership exactly.
+    // Charts, motion, notes, and transitions come from the Python API or from CSS.
+    // Text-merge and the full-slide fallback are classes, not authoring attributes.
     const metadata = {
       domoxmlNodeId: 'data-domoxml-node-id',
       domoxmlSourceFormat: 'data-domoxml-source-format',
@@ -607,15 +611,7 @@ SNAPSHOT_JS = """
       domoxmlOwnerNodeId: 'data-domoxml-owner-node-id',
       domoxmlLayerRole: 'data-domoxml-layer-role',
       domoxmlPreservedPayload: 'data-domoxml-preserved-payload',
-      domoxmlChart: 'data-chart',
-      domoxmlAnimate: 'data-animate',
-      domoxmlAnimateStep: 'data-animate-step',
-      domoxmlAnimateDelay: 'data-animate-delay',
-      domoxmlAnimateDuration: 'data-animate-duration',
-      domoxmlAnimateOrder: 'data-animate-order',
-      domoxmlAnimateAmount: 'data-animate-amount',
       domoxmlRepresentation: 'data-domoxml-representation',
-      domoxmlSlideFallback: 'data-domoxml-slide-fallback',
       domoxmlConnector: 'data-domoxml-connector',
       domoxmlEffects: 'data-domoxml-effects',
       domoxmlCustomGeometry: 'data-domoxml-custom-geometry',
@@ -629,6 +625,9 @@ SNAPSHOT_JS = """
     for (const [key, attribute] of Object.entries(metadata)) {
       const value = el.getAttribute(attribute);
       if (value) styles[key] = value;
+    }
+    if (el.classList.contains('domoxml-slide-fallback')) {
+      styles.domoxmlSlideFallback = 'rasterized';
     }
     if (el.id) styles.domoxmlElementId = el.id;
     if (tag === 'progress' || tag === 'meter' || (tag === 'input'

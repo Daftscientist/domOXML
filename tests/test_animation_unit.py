@@ -1,4 +1,4 @@
-"""Entrance animations: p:timing, the IR and HTML data attributes, both directions."""
+"""Entrance animations: p:timing, the IR and CSS, both directions."""
 
 from __future__ import annotations
 
@@ -64,9 +64,13 @@ def test_effects_become_click_steps_in_the_slides_timing_and_read_back() -> None
 def test_animations_ride_on_the_html_elements_and_survive_a_pptx_round_trip() -> None:
     html = serialize_canvas([_slide(*_PLAN)]).slides[0].html
 
-    assert html.count("data-animate=") == 3
-    assert 'data-animate="fade" data-animate-step="0"' in html
-    assert 'data-animate-step="1" data-animate-delay="300" data-animate-duration="800"' in html
+    assert "data-animate" not in html
+    assert "@keyframes dx-fade-in{from{opacity:0}to{opacity:1}}" in html
+    assert "@keyframes dx-appear{from{opacity:0}to{opacity:1}}" in html
+    assert "dx-fade-in 400ms;" in html or "dx-fade-in 400ms}" in html
+    assert "--dx-step:0" in html
+    assert "dx-fade-in 800ms 300ms;" in html or "dx-fade-in 800ms 300ms}" in html
+    assert "--dx-step:1" in html
 
 
 def test_a_real_decks_fades_become_ir_animations_instead_of_preserved_timing() -> None:
@@ -80,7 +84,9 @@ def test_a_real_decks_fades_become_ir_animations_instead_of_preserved_timing() -
     assert animated and all(a.effect == "fade" for s in animated for a in s.animations)
     assert not any("p:timing" in w.message for w in result.warnings)
     html = pptx_to_html(path.read_bytes())
-    assert html.slides[2].html.count("data-animate=") == len(animated[0].animations)
+    fragment = html.slides[2].html
+    assert "data-animate" not in fragment
+    assert fragment.count("dx-fade-in") == len(animated[0].animations) + 1
 
 
 def test_timing_with_other_effects_stays_preserved_source() -> None:
@@ -102,10 +108,13 @@ def test_timing_with_other_effects_stays_preserved_source() -> None:
 @pytest.mark.integration
 async def test_data_animate_on_html_elements_becomes_pptx_timing() -> None:
     html = (
-        "<div data-animate='fade' data-animate-step='1' data-animate-duration='700' "
-        "style='position:absolute;left:100px;top:100px;width:200px;height:100px;"
+        "<style>@keyframes dx-fade-in{from{opacity:0}to{opacity:1}}"
+        "@keyframes dx-appear{from{opacity:0}to{opacity:1}}"
+        "#fade{animation:dx-fade-in 700ms both;--dx-step:1}"
+        "#appear{animation:dx-appear 500ms both;--dx-step:0}</style>"
+        "<div id='fade' style='position:absolute;left:100px;top:100px;width:200px;height:100px;"
         "background:#08f'></div>"
-        "<div data-animate='appear' style='position:absolute;left:400px;top:100px;width:200px;"
+        "<div id='appear' style='position:absolute;left:400px;top:100px;width:200px;"
         "height:100px;background:#c20'></div>"
     )
     page = compose_page(html, css=None, theme=Theme(), width_px=1280, height_px=720)
@@ -185,7 +194,8 @@ def test_exit_effects_hide_the_shape_and_read_back_as_exits() -> None:
         ("fade-out", 1, 200, 600),
     ]
     html = serialize_canvas([_slide(*plan)]).slides[0].html
-    assert 'data-animate="fade-out"' in html and 'data-animate="disappear"' in html
+    assert "dx-fade-out" in html and "dx-disappear" in html
+    assert "data-animate" not in html
 
 
 def test_a_shape_with_an_entrance_and_an_exit_keeps_both_through_html_and_pptx() -> None:
@@ -195,7 +205,9 @@ def test_a_shape_with_an_entrance_and_an_exit_keeps_both_through_html_and_pptx()
     )
     html = serialize_canvas([_slide(*plan)]).slides[0].html
 
-    assert 'data-animate="appear fade-out" data-animate-step="1 2"' in html
+    assert "dx-appear 500ms,dx-fade-out 300ms 100ms" in html
+    assert "--dx-step:1,2" in html
+    assert "data-animate" not in html
     back = read_pptx_result(build_pptx([_slide(*plan)], faces=[])).slides[0].animations
     assert [(a.target, a.effect, a.step, a.delay_ms, a.duration_ms) for a in back] == [
         ("a", "appear", 1, 0, 1),
@@ -206,8 +218,10 @@ def test_a_shape_with_an_entrance_and_an_exit_keeps_both_through_html_and_pptx()
 @pytest.mark.integration
 async def test_space_separated_data_animate_lists_become_several_effects_on_one_shape() -> None:
     html = (
-        "<div data-animate='appear fade-out' data-animate-step='1 2' "
-        "data-animate-duration='1 400' style='position:absolute;left:100px;top:100px;"
+        "<style>@keyframes dx-appear{from{opacity:0}to{opacity:1}}"
+        "@keyframes dx-fade-out{from{opacity:1}to{opacity:0}}"
+        "#box{animation:dx-appear 1ms both,dx-fade-out 400ms both;--dx-step:1,2}</style>"
+        "<div id='box' style='position:absolute;left:100px;top:100px;"
         "width:200px;height:100px;background:#08f'></div>"
     )
     page = compose_page(html, css=None, theme=Theme(), width_px=1280, height_px=720)
@@ -230,17 +244,20 @@ def test_the_slides_effect_order_survives_effects_interleaved_across_shapes() ->
     )
     html = serialize_canvas([_slide(*plan)]).slides[0].html
 
-    assert 'data-animate-order="0 2"' in html and 'data-animate-order="1"' in html
+    assert "--dx-order:0,2" in html and "--dx-order:1" in html
+    assert "data-animate" not in html
 
 
 @pytest.mark.integration
 async def test_extraction_restores_the_slide_wide_effect_order() -> None:
     html = (
-        "<div data-animate='appear fade-out' data-animate-step='1 1' data-animate-order='0 2' "
-        "style='position:absolute;left:100px;top:100px;width:200px;height:100px;"
+        "<style>@keyframes dx-appear{from{opacity:0}to{opacity:1}}"
+        "@keyframes dx-fade-out{from{opacity:1}to{opacity:0}}"
+        "#a{animation:dx-appear 1ms both,dx-fade-out 1ms both;--dx-step:1,1;--dx-order:0,2}"
+        "#b{animation:dx-appear 1ms both;--dx-step:1;--dx-order:1}</style>"
+        "<div id='a' style='position:absolute;left:100px;top:100px;width:200px;height:100px;"
         "background:#08f'></div>"
-        "<div data-animate='appear' data-animate-step='1' data-animate-order='1' "
-        "style='position:absolute;left:400px;top:100px;width:200px;height:100px;"
+        "<div id='b' style='position:absolute;left:400px;top:100px;width:200px;height:100px;"
         "background:#c20'></div>"
     )
     page = compose_page(html, css=None, theme=Theme(), width_px=1280, height_px=720)
@@ -274,7 +291,8 @@ def test_spin_and_grow_emphasis_round_trip_with_their_amounts() -> None:
         ("spin", 360, 500),
     ]
     html = serialize_canvas([_slide(*plan)]).slides[0].html
-    assert 'data-animate="spin"' in html and 'data-animate-amount="180"' in html
+    assert "dx-spin" in html and "--dx-amount:180" in html
+    assert "data-animate" not in html
 
 
 def test_an_emphasis_effect_the_ir_does_not_model_stays_preserved_source() -> None:
@@ -312,7 +330,11 @@ def test_a_repeating_or_reversing_emphasis_stays_preserved_source() -> None:
 
 
 def test_a_fractional_amount_survives_the_html_round_trip() -> None:
-    from domoxml.core.ir.extract import _amount_at  # pyright: ignore[reportPrivateUsage]
+    from domoxml.css_motion import _amount_at  # pyright: ignore[reportPrivateUsage]
 
-    assert _amount_at("0.5 90", 0) == 0.5 and _amount_at("0.5 90", 1) == 90
-    assert _amount_at("", 0) == 0 and _amount_at("x", 0) == 0
+    html = (
+        serialize_canvas([_slide(Animation(target="a", effect="spin", amount=0.5))]).slides[0].html
+    )
+    assert "--dx-amount:0.5" in html
+    assert _amount_at(["0.5", "90"], 0) == 0.5 and _amount_at(["0.5", "90"], 1) == 90
+    assert _amount_at([], 0) == 0 and _amount_at(["x"], 0) == 0

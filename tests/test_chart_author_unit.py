@@ -1,4 +1,4 @@
-"""Charts authored from a ``data-chart`` spec: native chart parts, both directions."""
+"""Charts authored from the Python API: native chart parts, both directions."""
 
 from __future__ import annotations
 
@@ -8,14 +8,12 @@ import zipfile
 
 import pytest
 
+from domoxml import Deck, Slide
 from domoxml.core.chart_author import chart_part_xml, parse_chart_spec
-from domoxml.core.ir import extract_slide
 from domoxml.core.ir.model import PreservedNode
-from domoxml.core.render import BrowserSession, compose_page
 from domoxml.presentation import pptx_to_html
-from domoxml.slides.pptx import build_pptx
 from domoxml.slides.read import read_pptx_result
-from domoxml.types import Theme
+from domoxml.spec import Chart, Pptx, Series
 
 _COLUMN = {
     "type": "column",
@@ -56,42 +54,55 @@ def test_a_spec_becomes_a_chart_part_with_its_series_literals_and_colours() -> N
     assert "<c:v>19.0</c:v>" in xml and "<c:legend>" in xml
 
 
-@pytest.mark.integration
-async def test_a_data_chart_block_becomes_a_native_chart_and_reads_back_as_one() -> None:
-    html = (
-        f"<div data-chart='{json.dumps(_COLUMN)}' style='position:absolute;left:40px;top:30px;"
-        "width:580px;height:300px'></div>"
+def _revenue_chart() -> Chart:
+    return Chart.column(
+        "#revenue",
+        title="Revenue",
+        categories=("Q1", "Q2", "Q3"),
+        series=(
+            Series("2025", (12, 19, 14), color="#4472c4"),
+            Series("2026", (15, 21, 18)),
+        ),
     )
-    page = compose_page(html, css=None, theme=Theme(), width_px=1280, height_px=720)
-    async with BrowserSession() as session:
-        rendered = await session.render(page, width=1280, height=720)
 
-    result = extract_slide(rendered)
 
-    [node] = result.slide.contents
-    assert isinstance(node, PreservedNode) and node.fallback is not None
-    deck = build_pptx([result.slide], faces=[])
-    with zipfile.ZipFile(io.BytesIO(deck)) as package:
+@pytest.mark.integration
+def test_a_chart_on_an_element_becomes_a_native_chart_and_reads_back_as_one() -> None:
+    deck = Deck()
+    deck.add(
+        Slide(
+            '<div id="revenue" style="position:absolute;left:40px;top:30px;'
+            'width:580px;height:300px"></div>',
+            charts=(_revenue_chart(),),
+        )
+    )
+    package_bytes = deck.render(Pptx()).pptx
+    assert package_bytes is not None
+    with zipfile.ZipFile(io.BytesIO(package_bytes)) as package:
         names = package.namelist()
         assert any(n.startswith("ppt/charts/chart") for n in names)
         assert "graphicFrame" in package.read("ppt/slides/slide1.xml").decode()
-    back = read_pptx_result(deck)
+    back = read_pptx_result(package_bytes)
     [read] = back.slides[0].contents
     assert isinstance(read, PreservedNode) and read.fallback is not None
-    assert "<svg" in pptx_to_html(deck).slides[0].html.lower() or read.fallback.svg_data
+    html = pptx_to_html(package_bytes).slides[0].html.lower()
+    assert "<svg" in html or (read.fallback is not None and read.fallback.svg_data)
 
 
 @pytest.mark.integration
-async def test_a_turned_data_chart_block_is_not_placed_upright() -> None:
-    html = (
-        f"<div data-chart='{json.dumps(_COLUMN)}' style='position:absolute;left:40px;top:30px;"
-        "width:580px;height:300px;transform:rotate(10deg)'></div>"
+def test_a_turned_chart_block_is_not_placed_upright() -> None:
+    deck = Deck()
+    deck.add(
+        Slide(
+            '<div id="revenue" style="position:absolute;left:40px;top:30px;width:580px;'
+            'height:300px;transform:rotate(10deg)"></div>',
+            charts=(_revenue_chart(),),
+        )
     )
-    page = compose_page(html, css=None, theme=Theme(), width_px=1280, height_px=720)
-    async with BrowserSession() as session:
-        rendered = await session.render(page, width=1280, height=720)
-
-    assert not any(isinstance(n, PreservedNode) for n in extract_slide(rendered).slide.contents)
+    package_bytes = deck.render(Pptx()).pptx
+    assert package_bytes is not None
+    with zipfile.ZipFile(io.BytesIO(package_bytes)) as package:
+        assert not any(name.startswith("ppt/charts/chart") for name in package.namelist())
 
 
 def test_the_chart_ships_an_embedded_workbook_its_series_refer_to() -> None:

@@ -2255,7 +2255,7 @@ async def test_simple_flex_text_children_consolidate_into_anchored_parent() -> N
 @pytest.mark.integration
 async def test_serialized_plain_text_body_preserves_anchor_and_columns() -> None:
     html = """
-    <div data-domoxml-text-body="true"
+    <div class="domoxml-text-body"
          style="position:absolute;left:20px;top:20px;width:300px;height:180px;
                 display:flex;flex-direction:column;justify-content:center;
                 column-count:2;column-gap:24px;column-fill:auto;
@@ -2283,7 +2283,7 @@ async def test_serialized_plain_text_body_preserves_anchor_and_columns() -> None
 async def test_transition_root_background_does_not_emit_body_cover_shape() -> None:
     result = await _render_and_extract_result(
         """
-        <div data-transition="fade"
+        <div class="domoxml-slide"
              style="position:relative;width:1280px;height:720px;
                     background:linear-gradient(135deg,#667eea,#764ba2)">
           <div style="position:absolute;left:240px;top:220px;width:800px;height:280px;
@@ -3076,26 +3076,31 @@ async def test_alt_text_survives_html_to_pptx_to_html() -> None:
 
 
 async def test_speaker_notes_round_trip_html_pptx_html() -> None:
+    from domoxml import Deck
+    from domoxml import Slide as ApiSlide
+    from domoxml.spec import Pptx
+
+    notes = "Open with the headline.\nPause here.\n\nThen the demo."
     html = (
-        "<div class='domoxml-slide' data-notes='Open with the headline.&#10;Pause here.&#10;&#10;"
-        "Then the demo.' style='position:relative;width:960px;height:540px'>"
+        "<div class='domoxml-slide' style='position:relative;width:960px;height:540px'>"
         "<div style='position:absolute;left:50px;top:50px;width:200px;height:100px;"
         "background:#c20'></div></div>"
     )
-    ir = await _render_and_extract(html)
-    assert ir.notes == "Open with the headline.\nPause here.\n\nThen the demo."
-
-    data = build_pptx([ir], faces=[])
+    deck = Deck()
+    deck.add(ApiSlide(html=html, notes=notes))
+    data = deck.render(Pptx()).pptx
+    assert data is not None
     with ZipFile(BytesIO(data)) as package:
         names = set(package.namelist())
         assert {"ppt/notesSlides/notesSlide1.xml", "ppt/notesMasters/notesMaster1.xml"} <= names
         assert "Open with the headline." in package.read("ppt/notesSlides/notesSlide1.xml").decode()
         assert "notesMasterIdLst" in package.read("ppt/presentation.xml").decode()
 
-    again = read_pptx(data)[0]
-    assert again.notes == ir.notes
-    serialized = serialize_canvas([again]).slides[0].html
+    again = Deck.open(data)
+    assert again.slides[0].notes == notes
+    serialized = again.to_html().slides[0].html
     assert "data-notes=" in serialized and "Pause here." in serialized
+    assert Deck.from_html(again.to_html()).slides[0].notes == notes
 
 
 async def test_slides_without_notes_write_no_notes_parts() -> None:

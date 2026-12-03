@@ -949,7 +949,7 @@ def _summary_marker(node: RenderedNode) -> ShapeNode | None:
 
 
 def _authored_chart(node: RenderedNode) -> PreservedNode | None:
-    """A ``data-chart`` block as a native chart frame, drawn in HTML as the SVG of its data."""
+    """A chart spec stamped onto a block, drawn in HTML as the SVG of its data."""
     spec = parse_chart_spec(node.styles["domoxmlChart"])
     if (
         spec is None
@@ -968,65 +968,19 @@ def _authored_chart(node: RenderedNode) -> PreservedNode | None:
     )
 
 
-def _amount_at(raw: str, index: int) -> float:
-    """The ``index``th space-separated animation amount, fractions kept; 0 when missing."""
-    values = raw.split()
-    try:
-        return max(-100_000.0, min(100_000.0, float(values[index]))) if index < len(values) else 0
-    except ValueError:
-        return 0.0
-
-
 def _animations(
     rendered: RenderedSlide, identities: _IdentityAllocator, present: set[str]
 ) -> tuple[Animation, ...]:
-    """Entrance and exit effects declared with ``data-animate`` on elements that became nodes."""
-    found: list[tuple[float, Animation]] = []
-    for node in rendered.nodes:
-        effects = node.styles.get("domoxmlAnimate", "").split()
-        if not effects:
-            continue
-        target = identities.base_id(node)
-        if target not in present:
-            continue
-
-        # Several effects on one element are space-separated lists, one value per effect.
-        def number(key: str, index: int, default: int, node: RenderedNode = node) -> int:
-            values = node.styles.get(key, "").split()
-            try:
-                return int(float(values[index])) if index < len(values) else default
-            except ValueError:
-                return default
-
-        for index, effect in enumerate(effects):
-            if effect not in ("appear", "fade", "disappear", "fade-out", "spin", "grow"):
-                continue
-            # The slide-wide position the HTML recorded, else the order of the elements.
-            position = number("domoxmlAnimateOrder", index, len(found) + 1_000_000)
-            found.append(
-                (
-                    position,
-                    Animation(
-                        target=target,
-                        effect=effect,  # type: ignore[arg-type]
-                        amount=_amount_at(node.styles.get("domoxmlAnimateAmount", ""), index),
-                        step=max(0, number("domoxmlAnimateStep", index, 0)),
-                        delay_ms=max(0, number("domoxmlAnimateDelay", index, 0)),
-                        duration_ms=max(1, number("domoxmlAnimateDuration", index, 500)),
-                    ),
-                )
-            )
+    """Entrance, exit, and emphasis effects declared in CSS on elements that became nodes."""
     from domoxml.css_motion import animations_from_css
 
+    found: list[tuple[float, Animation]] = []
     for node in rendered.nodes:
-        if node.styles.get("domoxmlAnimate", "").strip():
-            continue
         target = identities.base_id(node)
         if target not in present:
             continue
         css_animations, diagnostics = animations_from_css(node, target=target, order=len(found))
-        for animation in css_animations:
-            found.append((float(len(found) + 1_000_000), animation))
+        found.extend(css_animations)
         sink = _MOTION_WARNINGS.get()
         if sink is not None:
             label = _label(node)

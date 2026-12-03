@@ -25,7 +25,7 @@ from domoxml.core.fidelity import (
     render_pptx_to_pngs,
 )
 from domoxml.core.roundtrip import render_html_roundtrip
-from domoxml.deck import Render
+from domoxml.deck import Render, _notes_and_transition  # pyright: ignore[reportPrivateUsage]
 from domoxml.spec import Png, Pptx
 from domoxml.types import HtmlPresentation
 
@@ -41,8 +41,9 @@ def _is_transient_render_error(error: Exception) -> bool:
 
 
 def _render_forward(fixture: CapabilityFixture) -> Render:
+    notes, transition = _notes_and_transition(fixture.html)
     deck = Deck()
-    deck.add(Slide(html=fixture.html))
+    deck.add(Slide(html=fixture.html, notes=notes, transition=transition))
     return deck.render(Png(), Pptx())
 
 

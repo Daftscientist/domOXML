@@ -7,7 +7,6 @@ import hashlib
 import math
 import re
 from collections.abc import Mapping
-from contextvars import ContextVar
 from html import escape
 from io import BytesIO
 from urllib.parse import urlsplit
@@ -123,27 +122,53 @@ def _px(value: int) -> str:
     return f"{rendered}px"
 
 
-# The slide being serialized: its effects by the node they play on, so the element that carries
-# the node's identity also carries its animations (several are space-separated, in play order).
-_ANIMATIONS: ContextVar[Mapping[str, tuple[tuple[int, Animation], ...]] | None] = ContextVar(
-    "_ANIMATIONS", default=None
-)
+# Preset names the CSS reader already maps. Amount, click step, and slide-wide order travel
+# as custom properties so a re-render does not need data-animate attributes.
+_MOTION_KEYFRAMES: dict[str, tuple[str, str]] = {
+    "fade": ("dx-fade-in", "from{opacity:0}to{opacity:1}"),
+    "appear": ("dx-appear", "from{opacity:0}to{opacity:1}"),
+    "fade-out": ("dx-fade-out", "from{opacity:1}to{opacity:0}"),
+    "disappear": ("dx-disappear", "from{opacity:1}to{opacity:0}"),
+    "spin": ("dx-spin", "from{rotate:0deg}to{rotate:360deg}"),
+    "grow": ("dx-grow", "from{scale:.5}to{scale:1.5}"),
+}
 
 
-def _animation_attrs(node: CanvasNode) -> list[tuple[str, str]]:
-    plan = _ANIMATIONS.get()
-    animations = plan.get(node.node_id) if plan is not None and node.node_id is not None else None
-    if not animations:
-        return []
-    return [
-        ("data-animate", " ".join(a.effect for _, a in animations)),
-        ("data-animate-step", " ".join(str(a.step) for _, a in animations)),
-        ("data-animate-delay", " ".join(str(a.delay_ms) for _, a in animations)),
-        ("data-animate-duration", " ".join(str(a.duration_ms) for _, a in animations)),
-        ("data-animate-amount", " ".join(f"{a.amount:g}" for _, a in animations)),
-        # Where each effect sits in the slide's own sequence, which the elements' order loses.
-        ("data-animate-order", " ".join(str(position) for position, _ in animations)),
-    ]
+def _css_ident(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _motion_css(by_node: Mapping[str, tuple[tuple[int, Animation], ...]]) -> str:
+    """A ``<style>`` block that replays the slide's animations as CSS, or ``""``."""
+    if not by_node:
+        return ""
+    rules: list[str] = []
+    seen: set[str] = set()
+    for node_id, animations in by_node.items():
+        timings: list[str] = []
+        steps: list[str] = []
+        amounts: list[str] = []
+        orders: list[str] = []
+        for position, animation in animations:
+            keyframe_name, body = _MOTION_KEYFRAMES[animation.effect]
+            if keyframe_name not in seen:
+                rules.append(f"@keyframes {keyframe_name}{{{body}}}")
+                seen.add(keyframe_name)
+            delay = f" {animation.delay_ms}ms" if animation.delay_ms else ""
+            # No fill-mode. `both` would leave a fade-out at opacity 0 after the snapshot
+            # finishes every animation, and the slide PNG would drop that shape.
+            timings.append(f"{keyframe_name} {animation.duration_ms}ms{delay}")
+            steps.append(str(animation.step))
+            amounts.append(f"{animation.amount:g}")
+            orders.append(str(position))
+        selector = f'[data-domoxml-node-id="{_css_ident(node_id)}"]'
+        rules.append(
+            f"{selector}{{animation:{','.join(timings)};"
+            f"--dx-step:{','.join(steps)};"
+            f"--dx-amount:{','.join(amounts)};"
+            f"--dx-order:{','.join(orders)}}}"
+        )
+    return "<style>" + "".join(rules) + "</style>"
 
 
 def _identity_attrs(node: CanvasNode) -> str:
@@ -151,7 +176,6 @@ def _identity_attrs(node: CanvasNode) -> str:
     attrs: list[tuple[str, str]] = []
     if node.node_id is not None:
         attrs.append(("data-domoxml-node-id", node.node_id))
-        attrs.extend(_animation_attrs(node))
     provenance = node.provenance
     if provenance is not None:
         attrs.extend(
@@ -1689,9 +1713,9 @@ def _text_layer_html(node: ShapeNode, warnings: list[ConversionWarning]) -> str:
     flipped = node.transform is not None and node.transform.flip_h
     if text_html and flipped != (node.text is not None and node.text.mirror_x):
         text_html = f'<div style="transform:scaleX(-1)">{text_html}</div>'
-    text_body_attr = ' data-domoxml-text-body="true"' if _plain_text_body(node.text) else ""
+    body_class = " domoxml-text-body" if _plain_text_body(node.text) else ""
     return (
-        f'<div class="domoxml-shape"{_text_payload_attrs(node)}{text_body_attr} '
+        f'<div class="domoxml-shape{body_class}"{_text_payload_attrs(node)} '
         f'style="{escape(";".join(styles), quote=True)}">{text_html}</div>'
     )
 
@@ -1865,7 +1889,7 @@ def _node_html(node: Node, assets: dict[str, HtmlAsset], warnings: list[Conversi
         autofit_attr = ""
         if node.text is not None and node.text.autofit != "normal":
             autofit_attr = f' data-domoxml-autofit="{escape(node.text.autofit, quote=True)}"'
-        text_body_attr = ' data-domoxml-text-body="true"' if _plain_text_body(node.text) else ""
+        body_class = " domoxml-text-body" if _plain_text_body(node.text) else ""
         # Decorative-raster marker round-trips via data-domoxml-raster so a re-compile is stable.
         raster_attr = ""
         if isinstance(node.fill, PictureFill) and node.fill.raster_role is not None:
@@ -1887,8 +1911,8 @@ def _node_html(node: Node, assets: dict[str, HtmlAsset], warnings: list[Conversi
             # text body says so. Turn it back so the text reads as it does in the deck.
             text_html = f'<div style="transform:scaleX(-1)">{text_html}</div>'
         inner = (
-            f'<div class="domoxml-shape"{metadata_attrs} style="{style}"'
-            f"{autofit_attr}{text_body_attr}{raster_attr}{reflection_attrs}>"
+            f'<div class="domoxml-shape{body_class}"{metadata_attrs} style="{style}"'
+            f"{autofit_attr}{raster_attr}{reflection_attrs}>"
             f"{text_html}{reflection_layer}</div>"
         )
         return inner
@@ -2203,11 +2227,9 @@ def serialize_canvas(
         for position, animation in enumerate(slide.animations):
             grouped.setdefault(animation.target, []).append((position, animation))
         by_node = {target: tuple(found) for target, found in grouped.items()}
-        token = _ANIMATIONS.set(by_node)
-        try:
-            shapes = "".join(_node_html(node, assets, emitted_warnings) for node in slide.contents)
-        finally:
-            _ANIMATIONS.reset(token)
+        shapes = _motion_css(by_node) + "".join(
+            _node_html(node, assets, emitted_warnings) for node in slide.contents
+        )
         shapes += _slide_renderer_fallback_html(slide, assets)
         width_px = round(emu_to_px(slide.width))
         height_px = round(emu_to_px(slide.height))

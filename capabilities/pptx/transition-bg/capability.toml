@@ -1,6 +1,8 @@
 id = "transition-bg"
 direction = "both"
 html_file = "slide.html"
+transition = "fade"
+transition_duration_ms = 500
 
 [expected]
 min_representation = { native = 1 }
@@ -60,7 +62,7 @@ max_output_count = 2
 min_raster_area_emu2 = 0
 max_raster_area_emu2 = 0
 html_contains = [
-  'data-transition="fade"',
-  'data-transition-duration="500"',
+  'data-domoxml-transition="fade"',
+  'data-domoxml-transition-duration="500"',
   "background-image:linear-gradient(135deg,rgba(102,126,234,1) 0%,rgba(118,75,162,1) 100%)",
 ]

@@ -34,6 +34,16 @@ from scripts.capability_check import (
 )
 
 
+class _HtmlHolder:
+    """Stands in for ``Deck.open`` so the runner can call ``to_html``."""
+
+    def __init__(self, html: HtmlPresentation) -> None:
+        self._html = html
+
+    def to_html(self) -> HtmlPresentation:
+        return self._html
+
+
 def _png(color: str, size: tuple[int, int] = (64, 64)) -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", size, color).save(buffer, format="PNG")
@@ -138,23 +148,23 @@ def test_reverse_only_fixture_renders_source_pptx_for_visual_gate(
     rendered_sources: list[bytes] = []
 
     def read_source(
-        cls: type[capability_check.Presentation],
+        cls: type[capability_check.Deck],
         source: bytes | Path,
         *,
-        fallback_pngs: tuple[bytes, ...] | None = None,
-    ) -> HtmlPresentation:
-        assert cls is capability_check.Presentation
+        previews: tuple[bytes, ...] | None = None,
+    ) -> object:
+        assert cls is capability_check.Deck
         assert source == source_pptx
-        assert fallback_pngs == (_png("black"),)
-        return reverse
+        assert previews == (_png("black"),)
+        return _HtmlHolder(reverse)
 
     def render_reverse(html: HtmlPresentation) -> RenderResult:
         assert html is reverse
         return _render_result(_png("white"))
 
     monkeypatch.setattr(
-        capability_check.Presentation,
-        "from_pptx",
+        capability_check.Deck,
+        "open",
         classmethod(read_source),
     )
     monkeypatch.setattr(
@@ -194,19 +204,19 @@ def test_reverse_only_fixture_prefers_authoritative_pinned_render_with_backend(
     )
 
     def read_source(
-        cls: type[capability_check.Presentation],
+        cls: type[capability_check.Deck],
         source: bytes | Path,
         *,
-        fallback_pngs: tuple[bytes, ...] | None = None,
-    ) -> HtmlPresentation:
-        assert cls is capability_check.Presentation
+        previews: tuple[bytes, ...] | None = None,
+    ) -> object:
+        assert cls is capability_check.Deck
         assert source == b"source"
-        assert fallback_pngs == (pinned,)
-        return reverse
+        assert previews == (pinned,)
+        return _HtmlHolder(reverse)
 
     monkeypatch.setattr(
-        capability_check.Presentation,
-        "from_pptx",
+        capability_check.Deck,
+        "open",
         classmethod(read_source),
     )
 
@@ -377,16 +387,16 @@ def test_fixture_runner_reingests_every_configured_roundtrip_cycle(
     renders = 0
 
     def read_source(
-        cls: type[capability_check.Presentation],
+        cls: type[capability_check.Deck],
         source: bytes | Path,
         *,
-        fallback_pngs: tuple[bytes, ...] | None = None,
-    ) -> HtmlPresentation:
-        assert cls is capability_check.Presentation
+        previews: tuple[bytes, ...] | None = None,
+    ) -> object:
+        assert cls is capability_check.Deck
         reads.append(source)
         if source == b"cycle-1":
-            assert fallback_pngs == (_png("white"),)
-        return reverse
+            assert previews == (_png("white"),)
+        return _HtmlHolder(reverse)
 
     def render_reverse(html: HtmlPresentation) -> RenderResult:
         nonlocal renders
@@ -403,7 +413,7 @@ def test_fixture_runner_reingests_every_configured_roundtrip_cycle(
     def validate_roundtrip(_fixture: CapabilityFixture, _result: RenderResult) -> tuple[str, ...]:
         return ()
 
-    monkeypatch.setattr(capability_check.Presentation, "from_pptx", classmethod(read_source))
+    monkeypatch.setattr(capability_check.Deck, "open", classmethod(read_source))
     monkeypatch.setattr(capability_check, "_render_reverse_html", render_reverse)
     monkeypatch.setattr(capability_check, "validate_roundtrip_capability", validate_roundtrip)
 

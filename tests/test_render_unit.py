@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from domoxml import Presentation, Slide
+from domoxml import Deck, Slide
 from domoxml.core.render.page import compile_theme, compose_page
 from domoxml.core.units import pixels, px_to_emu
-from domoxml.types import CustomSize, OutputFormat, SlideSize, Theme
+from domoxml.spec import Png, Pptx
+from domoxml.types import CustomSize, SlideSize, Theme
 
 
 def test_pixels_for_presets() -> None:
@@ -40,14 +41,14 @@ def test_compose_page_is_sized_and_embeds_the_slide() -> None:
 
 def test_pptx_on_empty_deck_is_none_without_a_browser() -> None:
     # No slides → nothing to render → no browser launched, pptx is None (graceful).
-    assert Presentation().render({OutputFormat.PPTX}).pptx is None
+    assert Deck().render(Pptx()).pptx is None
 
 
 def test_out_of_range_indices_raise_clearly() -> None:
-    deck = Presentation()
+    deck = Deck()
     deck.add(Slide(html="<p>only one</p>"))
     with pytest.raises(IndexError):
-        deck.render({OutputFormat.PNG}, indices={5})
+        deck.render(Png(), slides=[5])
 
 
 @pytest.mark.parametrize(

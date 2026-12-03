@@ -18,15 +18,20 @@ import sys
 sys.modules["playwright"] = None
 sys.modules["playwright.async_api"] = None
 from pathlib import Path
+import json
 import domoxml
-from domoxml import pptx_to_html
+from domoxml import Deck, SNAPSHOT_JS, RECORDER_JS, dump_slide_ir
 from domoxml.slides.pptx import build_pptx
 from domoxml.slides.read import read_pptx_result
 data = Path({str(DECK)!r}).read_bytes()
 result = read_pptx_result(data)
 assert result.slides, "no slides read"
-assert pptx_to_html(data).slides, "no HTML slides"
+deck = Deck.open(data)
+assert deck.to_html().slides, "no HTML slides"
 assert build_pptx(list(result.slides)).startswith(b"PK"), "not a zip package"
+assert "getBoundingClientRect" in SNAPSHOT_JS
+assert "CanvasRenderingContext2D" in RECORDER_JS
+assert json.loads(json.dumps(dump_slide_ir(result.slides[0])))["schema_version"] == 1
 print("ok")
 """
 

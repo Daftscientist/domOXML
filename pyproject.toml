@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "domoxml"
-version = "0.1.0a0"
+version = "0.2.0a0"
 description = "Transpile HTML/CSS into editable OOXML — PowerPoint first."
 readme = "README.md"
 requires-python = ">=3.12"

@@ -2,7 +2,38 @@
 
 from __future__ import annotations
 
-from domoxml.types import Theme
+from typing import Protocol
+
+
+class _PaletteLike(Protocol):
+    @property
+    def background(self) -> str: ...
+
+    @property
+    def foreground(self) -> str: ...
+
+    @property
+    def accent(self) -> str: ...
+
+    @property
+    def muted(self) -> str: ...
+
+
+class _FontsLike(Protocol):
+    @property
+    def heading(self) -> str: ...
+
+    @property
+    def body(self) -> str: ...
+
+
+class _ThemeLike(Protocol):
+    @property
+    def palette(self) -> _PaletteLike: ...
+
+    @property
+    def fonts(self) -> _FontsLike: ...
+
 
 _RESET = "*{margin:0;padding:0;box-sizing:border-box}"
 _CSS_STRUCTURAL = str.maketrans("", "", ";{}\n\r")
@@ -17,7 +48,7 @@ def _css_value(value: str, fallback: str) -> str:
     return value.translate(_CSS_STRUCTURAL).strip() or fallback
 
 
-def compile_theme(theme: Theme) -> str:
+def compile_theme(theme: _ThemeLike) -> str:
     """Compile a :class:`~domoxml.types.Theme` into ``:root`` CSS custom properties."""
     palette = theme.palette
     fonts = theme.fonts
@@ -37,7 +68,7 @@ def compose_page(
     slide_html: str,
     *,
     css: str | None,
-    theme: Theme,
+    theme: _ThemeLike,
     width_px: int,
     height_px: int,
 ) -> str:

@@ -5,8 +5,9 @@ from __future__ import annotations
 import base64
 import mimetypes
 
-from domoxml.presentation import Presentation, Slide
-from domoxml.types import CustomSize, HtmlPresentation, OutputFormat, RenderResult
+from domoxml.deck import Deck, Render
+from domoxml.spec import Png, Pptx
+from domoxml.types import HtmlPresentation
 
 
 def inline_assets(html: HtmlPresentation) -> HtmlPresentation:
@@ -33,19 +34,6 @@ def inline_assets(html: HtmlPresentation) -> HtmlPresentation:
     )
 
 
-def render_html_roundtrip(html: HtmlPresentation) -> RenderResult:
+def render_html_roundtrip(html: HtmlPresentation) -> Render:
     """Compile every reverse HTML slide back to browser PNG and editable PPTX outputs."""
-    html = inline_assets(html)
-    first = html.slides[0]
-    deck = Presentation(
-        css=html.css,
-        size=CustomSize(width_in=first.width_px / 96, height_in=first.height_px / 96),
-    )
-    for slide in html.slides:
-        deck.add(
-            Slide(
-                html=slide.html,
-                size=CustomSize(width_in=slide.width_px / 96, height_in=slide.height_px / 96),
-            )
-        )
-    return deck.render({OutputFormat.PNG, OutputFormat.PPTX})
+    return Deck.from_html(html).render(Png(), Pptx())

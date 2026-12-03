@@ -8,7 +8,7 @@ import tomllib
 import zipfile
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -18,7 +18,6 @@ from domoxml.types import (
     CoverageReport,
     Editability,
     HtmlPresentation,
-    RenderResult,
     Representation,
     SourceRetention,
 )
@@ -212,6 +211,8 @@ class CapabilityFixture(BaseModel):
     id: str
     direction: CapabilityDirection
     html: str = ""
+    transition: str | None = None
+    transition_duration_ms: int | None = None
     pptx: bytes | None = Field(default=None, exclude=True)
     reverse_render_pngs: tuple[bytes, ...] = Field(default=(), exclude=True)
     expected: CapabilityExpected = Field(default_factory=CapabilityExpected)
@@ -375,7 +376,23 @@ def _validate_pptx_output(fixture: CapabilityFixture, pptx: bytes | None) -> lis
     return _validate_xml(fixture, pptx)
 
 
-def validate_capability(fixture: CapabilityFixture, result: RenderResult) -> tuple[str, ...]:
+class _Rendered(Protocol):
+    """The fields a forward render must expose. ``Render`` and ``RenderResult`` both qualify."""
+
+    @property
+    def pptx(self) -> bytes | None: ...
+
+    @property
+    def pngs(self) -> tuple[bytes, ...]: ...
+
+    @property
+    def coverage(self) -> CoverageReport: ...
+
+    @property
+    def warnings(self) -> tuple[ConversionWarning, ...]: ...
+
+
+def validate_capability(fixture: CapabilityFixture, result: _Rendered) -> tuple[str, ...]:
     """Return structural mismatches for one rendered forward capability fixture."""
     errors = validate_coverage(fixture.expected, result.coverage)
     for expected in fixture.expected.warnings:
@@ -385,9 +402,7 @@ def validate_capability(fixture: CapabilityFixture, result: RenderResult) -> tup
     return tuple(errors)
 
 
-def validate_roundtrip_capability(
-    fixture: CapabilityFixture, result: RenderResult
-) -> tuple[str, ...]:
+def validate_roundtrip_capability(fixture: CapabilityFixture, result: _Rendered) -> tuple[str, ...]:
     """Validate regenerated output against its independent round-trip quality bounds."""
     errors = validate_coverage(fixture.roundtrip, result.coverage)
     errors.extend(_validate_pptx_output(fixture, result.pptx))

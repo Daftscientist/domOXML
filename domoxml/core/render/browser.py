@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 # Walks the rendered DOM and, per element, captures its box, direct text, ordered inline
 # text runs, the computed styles the extractor needs, and enough structure (index/parent)
 # to let the extractor rasterise an element together with its subtree. This is the raw material.
-_SNAPSHOT_JS = """
+SNAPSHOT_JS = """
 () => {
   const pick = (cs) => ({
     color: cs.color, appearance: cs.appearance, backgroundColor: cs.backgroundColor,
@@ -126,7 +126,8 @@ _SNAPSHOT_JS = """
     return { depth, listType, ordinal };
   };
   const consolidatesText = (root) => {
-    if (root.getAttribute('data-domoxml-text-body') === 'true') return true;
+    if (root.classList.contains('domoxml-text-body-never')) return false;
+    if (root.classList.contains('domoxml-text-body')) return true;
     const style = getComputedStyle(root);
     const display = style.display;
     if (display !== 'flex' && display !== 'inline-flex') return false;
@@ -354,6 +355,37 @@ _SNAPSHOT_JS = """
     el.dataset.domoxmlCaptureIndex = String(index);
     const computed = getComputedStyle(el);
     const styles = pick(computed);
+    const motionName = computed.animationName;
+    if (motionName && motionName !== 'none') {
+      styles.domoxmlCssAnimationName = motionName;
+      styles.domoxmlCssAnimationDuration = computed.animationDuration;
+      styles.domoxmlCssAnimationDelay = computed.animationDelay;
+      styles.domoxmlCssAnimationTiming = computed.animationTimingFunction;
+      const wanted = new Set(motionName.split(',').map((name) => name.trim()).filter(Boolean));
+      const chunks = [];
+      for (const sheet of document.styleSheets) {
+        let rules;
+        try { rules = sheet.cssRules; } catch (e) { continue; }
+        for (const rule of rules) {
+          if (rule.type === 7 && wanted.has(rule.name)) chunks.push(rule.cssText);
+        }
+      }
+      if (chunks.length) styles.domoxmlKeyframes = chunks.join('\\n');
+    }
+    const dxStep = computed.getPropertyValue('--dx-step').trim();
+    const dxTrigger = computed.getPropertyValue('--dx-trigger').trim();
+    const dxAmount = computed.getPropertyValue('--dx-amount').trim();
+    const dxOrder = computed.getPropertyValue('--dx-order').trim();
+    if (dxStep) styles.domoxmlDxStep = dxStep;
+    if (dxTrigger) styles.domoxmlDxTrigger = dxTrigger;
+    if (dxAmount) styles.domoxmlDxAmount = dxAmount;
+    if (dxOrder) styles.domoxmlDxOrder = dxOrder;
+    if (computed.transitionProperty && computed.transitionProperty !== 'all'
+        && computed.transitionDuration && computed.transitionDuration !== '0s') {
+      styles.domoxmlCssTransitionProperty = computed.transitionProperty;
+      styles.domoxmlCssTransitionDuration = computed.transitionDuration;
+      styles.domoxmlCssTransitionDelay = computed.transitionDelay;
+    }
     const tag = el.tagName.toLowerCase();
     if (el.hasAttribute('data-domoxml-group')) {
       styles.domoxmlGroupWrapperLeft = computed.left;
@@ -567,20 +599,10 @@ _SNAPSHOT_JS = """
       styles.domoxmlColSpan = String(el.colSpan || 1);
       styles.domoxmlRowSpan = String(el.rowSpan || 1);
     }
-    // For the slide root element (first child of body), capture data-transition* attributes
-    // so the extractor can recover SlideTransition IR.
-    if (el.parentElement === document.body) {
-      const tr = el.getAttribute('data-transition');
-      const trDur = el.getAttribute('data-transition-duration');
-      const trDir = el.getAttribute('data-transition-direction');
-      if (tr) styles.domoxmlTransition = tr;
-      if (trDur) styles.domoxmlTransitionDuration = trDur;
-      if (trDir) styles.domoxmlTransitionDirection = trDir;
-      const notes = el.getAttribute('data-notes');
-      if (notes && notes.trim()) styles.domoxmlNotes = notes;
-    }
     // Stable Canvas IR identity/provenance emitted by normalized HTML. Keep it separate from
     // computed CSS so a PPTX -> HTML -> PPTX cycle can recover source ownership exactly.
+    // Charts, motion, notes, and transitions come from the Python API or from CSS.
+    // Text-merge and the full-slide fallback are classes, not authoring attributes.
     const metadata = {
       domoxmlNodeId: 'data-domoxml-node-id',
       domoxmlSourceFormat: 'data-domoxml-source-format',
@@ -589,15 +611,7 @@ _SNAPSHOT_JS = """
       domoxmlOwnerNodeId: 'data-domoxml-owner-node-id',
       domoxmlLayerRole: 'data-domoxml-layer-role',
       domoxmlPreservedPayload: 'data-domoxml-preserved-payload',
-      domoxmlChart: 'data-chart',
-      domoxmlAnimate: 'data-animate',
-      domoxmlAnimateStep: 'data-animate-step',
-      domoxmlAnimateDelay: 'data-animate-delay',
-      domoxmlAnimateDuration: 'data-animate-duration',
-      domoxmlAnimateOrder: 'data-animate-order',
-      domoxmlAnimateAmount: 'data-animate-amount',
       domoxmlRepresentation: 'data-domoxml-representation',
-      domoxmlSlideFallback: 'data-domoxml-slide-fallback',
       domoxmlConnector: 'data-domoxml-connector',
       domoxmlEffects: 'data-domoxml-effects',
       domoxmlCustomGeometry: 'data-domoxml-custom-geometry',
@@ -611,6 +625,9 @@ _SNAPSHOT_JS = """
     for (const [key, attribute] of Object.entries(metadata)) {
       const value = el.getAttribute(attribute);
       if (value) styles[key] = value;
+    }
+    if (el.classList.contains('domoxml-slide-fallback')) {
+      styles.domoxmlSlideFallback = 'rasterized';
     }
     if (el.id) styles.domoxmlElementId = el.id;
     if (tag === 'progress' || tag === 'meter' || (tag === 'input'
@@ -1029,7 +1046,7 @@ type RasterPlanner = Callable[["RenderedSlide"], Collection[int]]
 class RenderedRaster(BaseModel):
     """One isolated raster fallback region, including effect overflow."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, ser_json_bytes="base64", val_json_bytes="base64")
 
     png: bytes
     x: float
@@ -1047,7 +1064,7 @@ class RenderedBackdrop(BaseModel):
     blur itself; it is ``None`` when the element's transform cannot be undone as a plain rotation.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, ser_json_bytes="base64", val_json_bytes="base64")
 
     blurred: RenderedRaster
     sharp: bytes | None = None
@@ -1335,6 +1352,24 @@ def parse_native_transform(value: str | None) -> tuple[float, bool, bool]:
     return rotation_deg, flip_h, flip_v
 
 
+# Park every CSS animation at a finite end state before the snapshot. ``finish()`` throws
+# InvalidStateError when ``iterations`` is infinite, so those are seeked to one duration and paused.
+FINISH_ANIMATIONS_JS = """() => {
+  for (const animation of document.getAnimations()) {
+    const timing = animation.effect && animation.effect.getComputedTiming
+      ? animation.effect.getComputedTiming() : null;
+    const end = timing ? timing.endTime : null;
+    if (typeof end === 'number' && Number.isFinite(end)) {
+      try { animation.finish(); } catch (e) {}
+      continue;
+    }
+    const duration = timing && Number.isFinite(timing.duration) ? timing.duration : 0;
+    try { animation.currentTime = duration; } catch (e) {}
+    try { animation.pause(); } catch (e) {}
+  }
+}"""
+
+
 class BrowserSession:
     """A warm headless-Chromium session. Use as an async context manager and call
     :meth:`render` once per slide::
@@ -1343,17 +1378,37 @@ class BrowserSession:
             slide = await session.render(html, width=1280, height=720)
     """
 
-    def __init__(self, *, scale: float = 2.0) -> None:
+    def __init__(
+        self,
+        *,
+        scale: float = 2.0,
+        headless: bool = True,
+        executable_path: str | None = None,
+    ) -> None:
         self._scale = scale
+        self._headless = headless
+        self._executable_path = executable_path
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
+
+    @property
+    def scale(self) -> float:
+        """Device pixel ratio for this session. Capture may override it per page."""
+        return self._scale
+
+    @scale.setter
+    def scale(self, value: float) -> None:
+        self._scale = value
 
     async def __aenter__(self) -> Self:
         from playwright.async_api import async_playwright
 
         self._playwright = await async_playwright().start()
         try:
-            self._browser = await self._playwright.chromium.launch(headless=True)
+            launch: dict[str, object] = {"headless": self._headless}
+            if self._executable_path:
+                launch["executable_path"] = self._executable_path
+            self._browser = await self._playwright.chromium.launch(**launch)  # type: ignore[arg-type]
         except BaseException:
             # __aexit__ won't run if __aenter__ raises — clean up the started Playwright here.
             await self._playwright.stop()
@@ -1444,7 +1499,7 @@ class BrowserSession:
             raise RuntimeError("BrowserSession must be entered via 'async with' before render()")
         context = await self._browser.new_context(
             viewport={"width": width, "height": height},
-            device_scale_factor=self._scale,
+            device_scale_factor=self.scale,
         )
         resources: dict[str, bytes] = {}
 
@@ -1479,8 +1534,10 @@ class BrowserSession:
             await page.route("**/*", _capture)
             await page.set_content(html, wait_until="load")
             await page.evaluate("() => document.fonts.ready.then(() => true)")
+            # Animations are recorded as how the slide got to its end state.
+            await page.evaluate(FINISH_ANIMATIONS_JS)
             png = await page.screenshot(type="png") if capture_png else None
-            raw: list[dict[str, Any]] = await page.evaluate(_SNAPSHOT_JS)
+            raw: list[dict[str, Any]] = await page.evaluate(SNAPSHOT_JS)
             nodes = tuple(RenderedNode.model_validate(node) for node in raw)
             snapshot = RenderedSlide(
                 png=png,

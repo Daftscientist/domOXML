@@ -6,6 +6,8 @@ layer works in CSS pixels; later backends convert the captured geometry to EMUs.
 
 from __future__ import annotations
 
+from typing import cast
+
 from domoxml.types import SizeSpec, SlideSize
 
 PX_PER_INCH = 96.0
@@ -13,15 +15,30 @@ EMU_PER_INCH = 914_400
 
 
 def dimensions_in(size: SizeSpec) -> tuple[float, float]:
-    """Resolve a size spec to ``(width, height)`` in inches."""
-    if isinstance(size, SlideSize):
-        return size.dimensions_in
-    return (size.width_in, size.height_in)
+    """Resolve a size spec to ``(width, height)`` in inches.
+
+    Presets expose ``dimensions_in``. Custom sizes, including :class:`~domoxml.spec.Inches`,
+    expose ``width_in`` and ``height_in``.
+    """
+    width = getattr(size, "width_in", None)
+    height = getattr(size, "height_in", None)
+    if (
+        isinstance(width, int | float)
+        and isinstance(height, int | float)
+        and not isinstance(size, SlideSize)
+    ):
+        return (float(width), float(height))
+    preset = getattr(size, "dimensions_in", None)
+    if isinstance(preset, tuple):
+        pair = cast("tuple[object, ...]", preset)
+        if len(pair) == 2 and isinstance(pair[0], int | float) and isinstance(pair[1], int | float):
+            return (float(pair[0]), float(pair[1]))
+    raise TypeError(f"not a slide size: {size!r}")
 
 
-def pixels(size: SizeSpec) -> tuple[int, int]:
+def pixels(size: object) -> tuple[int, int]:
     """Resolve a size spec to integer ``(width, height)`` in CSS pixels."""
-    width_in, height_in = dimensions_in(size)
+    width_in, height_in = dimensions_in(size)  # type: ignore[arg-type]
     return round(width_in * PX_PER_INCH), round(height_in * PX_PER_INCH)
 
 

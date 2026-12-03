@@ -2,9 +2,113 @@
 
 from __future__ import annotations
 
-from domoxml.presentation import Presentation, pptx_to_html
-from domoxml.types import Slide
+from domoxml.capture_scripts import RECORDER_JS, SNAPSHOT_JS
+from domoxml.deck import Deck, Render, Slide
+from domoxml.diagnostics import Diagnostic, Level, OutputKind, Report, ReportItem
+from domoxml.errors import (
+    BackendError,
+    BackendUnavailableError,
+    CaptureError,
+    ChartError,
+    ConversionError,
+    DomoxmlError,
+    EmitError,
+    InvalidPackageError,
+    ReadError,
+    RendererClosedError,
+    SlideSelectionError,
+    ValidationError,
+)
+from domoxml.presentation import pptx_to_html
+from domoxml.renderer import AsyncRenderer, Chromium, Margen, Renderer
+from domoxml.snapshot import (
+    IR_SCHEMA_VERSION,
+    SNAPSHOT_SCHEMA_VERSION,
+    Capabilities,
+    PageSpec,
+    Snapshot,
+    dump_slide_ir,
+    load_slide_ir,
+)
+from domoxml.spec import CSS_PX_PER_INCH as CSS_PX_PER_INCH
+from domoxml.spec import (
+    Animate,
+    AssetSource,
+    Chart,
+    Effect,
+    FontPair,
+    FontRegistry,
+    Html,
+    Inches,
+    Meta,
+    Palette,
+    Png,
+    Pptx,
+    Series,
+    Size,
+    TextMerge,
+    Theme,
+    Transition,
+    TransitionKind,
+    Trigger,
+)
 
-__version__ = "0.1.0a0"
+__version__ = "0.2.0a0"
 
-__all__ = ["Presentation", "Slide", "__version__", "pptx_to_html"]
+__all__ = [
+    "CSS_PX_PER_INCH",
+    "IR_SCHEMA_VERSION",
+    "RECORDER_JS",
+    "SNAPSHOT_JS",
+    "SNAPSHOT_SCHEMA_VERSION",
+    "Animate",
+    "AssetSource",
+    "AsyncRenderer",
+    "BackendError",
+    "BackendUnavailableError",
+    "Capabilities",
+    "CaptureError",
+    "Chart",
+    "ChartError",
+    "Chromium",
+    "ConversionError",
+    "Deck",
+    "Diagnostic",
+    "DomoxmlError",
+    "Effect",
+    "EmitError",
+    "FontPair",
+    "FontRegistry",
+    "Html",
+    "Inches",
+    "InvalidPackageError",
+    "Level",
+    "Margen",
+    "Meta",
+    "OutputKind",
+    "PageSpec",
+    "Palette",
+    "Png",
+    "Pptx",
+    "ReadError",
+    "Render",
+    "Renderer",
+    "RendererClosedError",
+    "Report",
+    "ReportItem",
+    "Series",
+    "Size",
+    "Slide",
+    "SlideSelectionError",
+    "Snapshot",
+    "TextMerge",
+    "Theme",
+    "Transition",
+    "TransitionKind",
+    "Trigger",
+    "ValidationError",
+    "__version__",
+    "dump_slide_ir",
+    "load_slide_ir",
+    "pptx_to_html",
+]

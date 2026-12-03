@@ -11,14 +11,17 @@ from typing import Any, ClassVar, Self
 
 import pytest
 
-import domoxml.presentation as presentation
-from domoxml import Presentation
+import domoxml.renderer as renderer
+from domoxml import Deck, Slide
 from domoxml.core.render import RenderedSlide
-from domoxml.types import OutputFormat, Slide
+from domoxml.spec import Html, Png, Pptx
 
 
 class _RecordingSession:
     calls: ClassVar[list[dict[str, Any]]] = []
+
+    def __init__(self, **kwargs: object) -> None:
+        _ = kwargs
 
     async def __aenter__(self) -> Self:
         return self
@@ -35,21 +38,22 @@ class _RecordingSession:
 
 
 @pytest.mark.parametrize(
-    ("formats", "expect_png"),
+    ("targets", "expect_png"),
     [
-        ({OutputFormat.PPTX}, False),
-        ({OutputFormat.HTML}, False),
-        ({OutputFormat.PNG}, True),
-        ({OutputFormat.PPTX, OutputFormat.PNG}, True),
+        ((Pptx(),), False),
+        ((Html(),), False),
+        ((Png(),), True),
+        ((Pptx(), Png()), True),
     ],
 )
 def test_full_page_screenshot_only_for_png(
-    monkeypatch: pytest.MonkeyPatch, formats: set[OutputFormat], expect_png: bool
+    monkeypatch: pytest.MonkeyPatch, targets: tuple[Pptx | Png | Html, ...], expect_png: bool
 ) -> None:
     _RecordingSession.calls = []
-    monkeypatch.setattr(presentation, "BrowserSession", _RecordingSession)
-    deck = Presentation().add(Slide(html="<p>hi</p>"))
-    result = deck.render(formats)
+    monkeypatch.setattr(renderer, "BrowserSession", _RecordingSession)
+    deck = Deck()
+    deck.add(Slide(html="<p>hi</p>"))
+    result = deck.render(*targets)
     assert _RecordingSession.calls, "render was not called"
     assert all(c.get("capture_png", True) is expect_png for c in _RecordingSession.calls)
     assert bool(result.pngs) is expect_png

@@ -9,16 +9,17 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import sync_playwright
 
-from domoxml import Presentation, Slide
-from domoxml.types import OutputFormat, SlideSize
+from domoxml import Deck, Slide
+from domoxml.spec import Html, Png
+from domoxml.types import SlideSize
 
 pytestmark = pytest.mark.integration
 
 
 def test_render_png_returns_a_real_image() -> None:
-    deck = Presentation(size=SlideSize.WIDE_16_9)
+    deck = Deck(size=SlideSize.WIDE_16_9)
     deck.add(Slide(html="<h1 style='color:#e11'>Hello</h1>"))
-    result = deck.render({OutputFormat.PNG})
+    result = deck.render(Png())
 
     assert len(result.pngs) == 1
     assert result.pngs[0].startswith(b"\x89PNG\r\n\x1a\n")  # PNG magic number
@@ -26,23 +27,26 @@ def test_render_png_returns_a_real_image() -> None:
 
 
 def test_render_one_png_per_slide() -> None:
-    deck = Presentation()
-    deck.add(Slide(html="<p>one</p>")).add(Slide(html="<p>two</p>"))
-    result = deck.render({OutputFormat.PNG})
+    deck = Deck()
+    deck.add(Slide(html="<p>one</p>"))
+    deck.add(Slide(html="<p>two</p>"))
+    result = deck.render(Png())
     assert len(result.pngs) == 2
 
 
 def test_indices_limits_to_selected_slides() -> None:
-    deck = Presentation()
-    deck.add(Slide(html="<p>a</p>")).add(Slide(html="<p>b</p>")).add(Slide(html="<p>c</p>"))
-    result = deck.render({OutputFormat.PNG}, indices={1})
+    deck = Deck()
+    deck.add(Slide(html="<p>a</p>"))
+    deck.add(Slide(html="<p>b</p>"))
+    deck.add(Slide(html="<p>c</p>"))
+    result = deck.render(Png(), slides=[1])
     assert len(result.pngs) == 1
 
 
 def test_render_html_returns_per_slide_browser_fragments() -> None:
-    deck = Presentation(css="h1{letter-spacing:1px}")
+    deck = Deck(css="h1{letter-spacing:1px}")
     deck.add(Slide(html="<h1>Coffee that tastes like <em>calm</em>.</h1>"))
-    result = deck.render({OutputFormat.HTML})
+    result = deck.render(Html())
 
     assert result.html is not None
     assert len(result.html.slides) == 1
@@ -51,9 +55,9 @@ def test_render_html_returns_per_slide_browser_fragments() -> None:
     assert "calm" in result.html.slides[0].html
     assert result.coverage.items
 
-    round_trip = Presentation(css=result.html.css)
+    round_trip = Deck(css=result.html.css)
     round_trip.add(Slide(html=result.html.slides[0].html))
-    rendered = round_trip.render({OutputFormat.PNG})
+    rendered = round_trip.render(Png())
     assert rendered.pngs[0].startswith(b"\x89PNG\r\n\x1a\n")
 
 
@@ -84,9 +88,9 @@ def test_render_never_reaches_the_network() -> None:
         <div style="width:10px;height:10px;background-image:url({target})"></div>
         <svg width="10" height="10"><rect width="10" height="10" fill="url({target})"/></svg>
         """
-        deck = Presentation(size=SlideSize.WIDE_16_9)
+        deck = Deck(size=SlideSize.WIDE_16_9)
         deck.add(Slide(html=html))
-        result = deck.render({OutputFormat.PNG})
+        result = deck.render(Png())
         assert result.pngs[0].startswith(b"\x89PNG\r\n\x1a\n")
     finally:
         server.shutdown()
@@ -98,14 +102,14 @@ def test_render_never_reaches_the_network() -> None:
 def test_saved_slide_html_renders_on_its_own(tmp_path: Path) -> None:
     # Opening a saved slide directly (no stylesheet linked, no wrapper page) must lay out exactly
     # like the original: layout is inline and the charset is declared, so U+2019 is not mojibake.
-    deck = Presentation()
+    deck = Deck()
     deck.add(
         Slide(
             html="<div style='position:absolute;left:100px;top:80px;width:300px;height:120px;"
             "background:#cc2200;color:#fff;font-size:32px'>Don\u2019t flatten</div>"
         )
     )
-    deck.render({OutputFormat.HTML}).save(tmp_path)
+    deck.render(Html()).save(tmp_path)
 
     page_path = tmp_path / "html" / "slides" / "slide-01.html"
     assert not (tmp_path / "html" / "shared.css").exists()
